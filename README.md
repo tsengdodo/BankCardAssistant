@@ -1,6 +1,6 @@
 # 銀行信用卡客服 Chatbot
 
-以 Python + Anthropic SDK 實作的信用卡客服 chatbot（面試練習專案）。持卡人可用自然語言查詢帳單、額度、最近交易，並申請臨時調高額度。
+以 Python + Anthropic SDK 實作的信用卡客服 chatbot。持卡人可用自然語言查詢帳單、額度、最近交易，並申請臨時調高額度。
 
 ## 設計文件
 - [系統流程圖](docs/system-flow.md)
@@ -25,5 +25,3 @@ python main.py
 pytest              # 確定性測試，不需要 API key
 pytest -m live      # 7 個情境，會呼叫真實 API
 ```
-
-> 狀態：核心功能已完成。離線測試 46 個全數通過；7 個需求情境（共 9 個真實 API 測試）已通過。
