@@ -1,0 +1,57 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 專案概述
+
+銀行信用卡客服 chatbot（AI 應用工程師面試練習專案）：Python 3.9 + Anthropic SDK，CLI 介面，SQLite 儲存。需求原文見 `requirement001.md`，其 7 個測試情境是驗收標準。設計文件（Mermaid）在 `docs/`：`system-flow.md`、`user-flow.md`、`er-model.md`。
+
+## 常用指令
+
+```bash
+source .venv/bin/activate                # 或直接用 .venv/bin/python
+pip install -r requirements.txt
+python db/seed.py                        # 重建 db/bank.db（會刪除舊檔）
+python main.py                           # CLI 對話，需要 .env 內的 ANTHROPIC_API_KEY
+
+pytest                                   # 離線測試（預設排除 live），不需要 API key
+pytest tests/test_tools.py::test_confirm_blocked_in_same_turn_as_request   # 單一測試
+pytest -m live                           # 真實 API 的 7 個情境（9 個測試），約 1~10 分鐘
+```
+
+- `pytest.ini` 的 `addopts = -m "not live"` 讓 live 測試預設不跑；`pythonpath = .` 讓測試能 import `src` 與 `db`。
+- 沒有設定 linter / formatter。
+- `.env`、`db/bank.db`、`.venv/` 都被 `.gitignore` 排除；`.env.example` 有納入版控。
+
+## 架構
+
+核心原則：**安全限制由程式碼強制，不只靠 system prompt**。prompt（`src/prompts.py`）只是第一道防線，即使模型被誘導，工具層也拿不到未授權資料。
+
+請求流程：`main.py` → `ChatAgent.run_turn`（`src/agent.py`）→ Claude API → 若 `stop_reason == "tool_use"` 交給 `ToolExecutor.execute`（`src/tools.py`）→ SQL 只在 `src/db.py` → 結果回填給模型，直到 `end_turn`。
+
+需要跨檔案才能看懂的設計：
+
+- **Session 是權限的唯一來源**（`src/session.py`）：`authenticated`、`locked`、`failed_attempts`、待確認調額單都只存在後端，模型只能透過工具回傳值得知。
+- **帳戶工具不接受卡號參數**，只讀 `session.card_id`。`ToolExecutor.execute` 會丟棄 schema 以外的參數，所以模型帶入 `card_id` / `card_last4` 也沒用。新增帳戶類工具時要維持這個模式（先檢查 `session.authenticated`，未通過回 `_not_authenticated`）。
+- **身分驗證與撞號**：`verify_identity` 以末四碼 + 生日查候選人。符合多人時回 `need_more_info`（不計入失敗），要求補手機末三碼，每次都重新查詢，不在 session 暫存候選名單。失敗不透露是哪一項錯，3 次鎖定。
+- **調額兩步驟確認**：`request_limit_increase` 只建立 `pending_confirm` 單；`confirm_limit_increase` 要求「建立之後又有新的使用者訊息」，靠 `session.user_turn` 與 `pending_created_at_turn` 比較，所以模型無法在同一輪自行送出。`user_turn` 只在 `run_turn` 開頭 +1。
+- **調額金額語意**：`amount` 是「調整後的新額度總額」，上限 = 原額度 × 1.5。金額上限檢查必須在「原因」檢查之前，使用者一提金額就要能直接拒絕（曾因先追問原因導致案例 5 失敗）。
+- **卡號遮罩**：資料庫只存末四碼；`src/guardrails.py::mask_card_numbers` 在使用者輸入送給模型前、模型輸出給使用者前、寫入 `chat_messages` 前都會執行。
+- **對話稽核**：`chat_messages` / `tool_calls` / `auth_attempts` / `security_events` 由 `agent.py` 與 `tools.py` 寫入。`auth_attempts` 不存生日。`tool_calls` 要等最終 assistant 訊息寫入後才能掛上 `message_id`。
+- **agent 迴圈細節**：工具迴圈上限 `MAX_TOOL_ROUNDS = 8`；回傳給 API 的 assistant 內容必須保留 `thinking` / `redacted_thinking` 區塊（含 signature），見 `_block_to_dict`。模型預設 `claude-sonnet-5-5`，可用環境變數 `CLAUDE_MODEL` 覆寫。
+- **`report_security_event` 與 `cancel_limit_increase`** 是需求表以外額外加的工具，分別對應 User Flow 的「記錄安全事件」與「取消申請」。
+
+## 測試分層
+
+- `tests/test_tools.py`：直接呼叫 `ToolExecutor`，每個測試用 `db/seed.py::build` 在 `tmp_path` 建獨立資料庫。
+- `tests/test_agent.py`：用腳本化的 `FakeClient` 驗證迴圈邏輯，不呼叫 API。
+- `tests/test_cases.py`：真實 API。斷言以資料庫狀態、工具呼叫紀錄為主，文字只檢查「不該出現的資料」，因為模型回覆每次不同。離線假 client 測不出的問題（如 thinking 區塊）只有這層會暴露。
+
+## 種子資料（測試依賴這些固定值）
+
+`db/seed.py` 的虛構持卡人：王小明（末四碼 1234、生日 1990-05-12、額度 10 萬、可用額度 75,915、6 筆交易）、林美華（8812，「老婆」案例）、陳大文與張志強（末四碼 5566 + 生日 1988-07-20 相同，手機末三碼 333 / 444，用來測撞號）。修改種子資料會讓測試的硬編碼數字失效。
+
+## 環境注意
+
+- 本機 Python 為 3.9.6：不要用 `X | Y` 型別語法或 `match`。
+- Git remote 為 SSH（`tsengdodo/BankCardAssistant`，公開 repo）。金鑰 `~/.ssh/id_ed25519_github` 有 passphrase，需先在一般終端機執行 `ssh-add --apple-use-keychain ~/.ssh/id_ed25519_github` 載入 ssh-agent，否則非互動式推送會出現 `Permission denied (publickey)`。
