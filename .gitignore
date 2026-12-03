@@ -34,3 +34,6 @@ node_modules/
 
 # ===== 日誌 =====
 *.log
+
+# ===== 每日報告（僅本機存檔）=====
+dailyReport/
