@@ -1,0 +1,36 @@
+# ===== 敏感資料 / API KEY =====
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.json
+credentials.json
+
+# ===== 本機資料庫（含種子資料與對話紀錄）=====
+*.db
+*.sqlite
+*.sqlite3
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+
+# ===== Node =====
+node_modules/
+
+# ===== 系統 / 編輯器 =====
+.DS_Store
+.idea/
+.vscode/
+
+# ===== Claude Code 本機設定 =====
+.claude/settings.local.json
+
+# ===== 日誌 =====
+*.log

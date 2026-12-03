@@ -1,0 +1,97 @@
+"""Claude tool-use 迴圈。
+
+流程：送出 messages → 若 stop_reason == "tool_use" 就執行工具並回填 tool_result →
+重複，直到模型給出最終文字回覆。使用者輸入與模型輸出在送出、寫入紀錄前都會遮罩卡號。
+"""
+import json
+import os
+from typing import Any, Dict, List, Optional
+
+from src import db
+from src.guardrails import mask_card_numbers
+from src.prompts import SYSTEM_PROMPT
+from src.session import Session
+from src.tools import TOOL_SCHEMAS, ToolExecutor
+
+DEFAULT_MODEL = "claude-sonnet-5-5"
+MAX_TOOL_ROUNDS = 8
+MAX_TOKENS = 1024
+FALLBACK_REPLY = "抱歉，系統暫時無法完成您的請求，請稍後再試或聯絡真人客服。"
+
+
+def _block_to_dict(block: Any) -> Dict[str, Any]:
+    """只保留送回 API 所需的欄位。"""
+    if block.type == "text":
+        return {"type": "text", "text": block.text}
+    if block.type == "tool_use":
+        return {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
+    # 使用工具的多輪對話中，thinking 區塊必須連同 signature 原樣送回
+    if block.type == "thinking":
+        return {"type": "thinking", "thinking": block.thinking, "signature": block.signature}
+    if block.type == "redacted_thinking":
+        return {"type": "redacted_thinking", "data": block.data}
+    raise ValueError(f"不支援的 content block：{block.type}")
+
+
+class ChatAgent:
+    def __init__(self, conn, session: Optional[Session] = None, client: Any = None,
+                 model: Optional[str] = None):
+        self.conn = conn
+        self.session = session or Session(session_id=db.create_chat_session(conn))
+        self.tools = ToolExecutor(conn, self.session)
+        self.model = model or os.getenv("CLAUDE_MODEL") or DEFAULT_MODEL
+        if client is None:
+            import anthropic
+
+            client = anthropic.Anthropic()
+        self.client = client
+        self.messages: List[Dict[str, Any]] = []
+
+    def run_turn(self, user_text: str) -> str:
+        self.session.user_turn += 1
+        safe_text = mask_card_numbers(user_text)
+        db.log_message(self.conn, self.session.session_id, "user", safe_text)
+        self.messages.append({"role": "user", "content": safe_text})
+
+        tool_records: List[Dict[str, Any]] = []
+        reply = FALLBACK_REPLY
+        for _ in range(MAX_TOOL_ROUNDS):
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=MAX_TOKENS,
+                system=SYSTEM_PROMPT,
+                tools=TOOL_SCHEMAS,
+                messages=self.messages,
+            )
+            self.messages.append(
+                {"role": "assistant", "content": [_block_to_dict(b) for b in response.content]}
+            )
+
+            if response.stop_reason != "tool_use":
+                text = "".join(b.text for b in response.content if b.type == "text").strip()
+                reply = text or FALLBACK_REPLY
+                break
+
+            results = []
+            for block in response.content:
+                if block.type != "tool_use":
+                    continue
+                output = self.tools.execute(block.name, block.input)
+                tool_records.append({"name": block.name, "input": block.input, "output": output})
+                results.append({
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": json.dumps(output, ensure_ascii=False),
+                    "is_error": "error" in output,
+                })
+            self.messages.append({"role": "user", "content": results})
+
+        reply = mask_card_numbers(reply)
+        message_id = db.log_message(self.conn, self.session.session_id, "assistant", reply)
+        for rec in tool_records:
+            db.log_tool_call(self.conn, message_id, rec["name"], rec["input"], rec["output"],
+                             success="error" not in rec["output"])
+        return reply
+
+    def close(self) -> None:
+        db.end_chat_session(self.conn, self.session.session_id)
