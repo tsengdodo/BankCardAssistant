@@ -39,6 +39,29 @@ def test_last4_is_not_masked():
     assert mask_card_numbers("末四碼 1234") == "末四碼 1234"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1992-03-08 8812",   # 生日 + 末四碼共 12 個數字，曾被誤判為卡號而吃掉生日
+        "8812 1992-03-08",
+        "末四碼 8812，生日 1992/3/8",
+        "19920308 8812",
+        "8812 19920308",
+    ],
+)
+def test_birthday_with_last4_is_not_masked(text):
+    assert mask_card_numbers(text) == text
+
+
+def test_card_number_next_to_birthday_is_still_masked():
+    assert mask_card_numbers("1992-03-08 4111111111111234") == "1992-03-08 **** **** **** 1234"
+    assert mask_card_numbers("4111 1111 1111 1234 生日 1992-03-08") == "**** **** **** 1234 生日 1992-03-08"
+
+
+def test_mask_ignores_placeholder_char_in_input():
+    assert mask_card_numbers("\ue000 1992-03-08 8812 \ue000") == " 1992-03-08 8812 "
+
+
 # ===== 未驗證 =====
 @pytest.mark.parametrize(
     "tool", ["get_statement", "get_available_credit", "get_recent_transactions",
