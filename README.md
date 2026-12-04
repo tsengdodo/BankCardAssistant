@@ -11,17 +11,38 @@
 ## 核心設計
 安全限制由**程式碼強制**，不只靠 system prompt：身分驗證旗標、帳戶工具不接受卡號參數、輸出卡號遮罩、調額 50% 上限、送出前兩步驟確認。
 
-## 快速開始
+## 專案結構
+| 資料夾 | 內容 |
+|---|---|
+| `backend/` | Python 後端：`main.py`（CLI）、`src/`、`db/`、`tests/` |
+| `frontend/` | React + Vite + TypeScript + Tailwind + shadcn/ui 的銀行首頁與智能小助理對話框 |
+| `prototype/` | 前端的單檔 HTML 設計稿（版型與配色確認用） |
+| `docs/` | 系統流程、User Flow、ER Model |
+
+## 快速開始（後端 CLI）
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
 cp .env.example .env        # 填入 ANTHROPIC_API_KEY
-python db/seed.py           # 建立 db/bank.db（虛構種子資料）
+cd backend
+pip install -r requirements.txt
+python db/seed.py           # 建立 backend/db/bank.db（虛構種子資料）
 python main.py
 ```
 
+## 網頁版（前端 + 後端 API）
+需要兩個終端機，且 `.env` 已填入 `ANTHROPIC_API_KEY`。
+```bash
+# 終端機 1：後端 API（http://127.0.0.1:8000）
+cd backend && ../.venv/bin/python -m uvicorn api:app --port 8000
+
+# 終端機 2：前端（http://127.0.0.1:5173，/api 會代理到 8000 埠）
+cd frontend && npm install && npm run dev
+```
+對話框透過 `frontend/src/lib/chat-api.ts` 呼叫 `POST /api/chat`。閒置 2 分鐘會提醒，再 2 分鐘無操作就結束對話並清除驗證狀態。
+
 ## 測試
 ```bash
+cd backend
 pytest              # 確定性測試，不需要 API key
 pytest -m live      # 7 個情境，會呼叫真實 API
 ```

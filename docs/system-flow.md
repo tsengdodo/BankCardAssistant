@@ -4,8 +4,11 @@
 
 ```mermaid
 flowchart TD
-    U["使用者 (CLI)"] --> M["main.py 對話迴圈"]
+    U["使用者"] -- "CLI" --> M["main.py 對話迴圈"]
+    U -- "網頁對話框" --> W["frontend 對話框<br/>chat-api.ts"]
+    W -- "POST /api/chat" --> API["api.py<br/>依 session_id 取得或建立 ChatAgent"]
     M --> A["agent.py 組裝 messages"]
+    API --> A
     A --> C["Claude API<br/>system prompt + tools"]
     C --> D{"stop_reason"}
     D -- "tool_use" --> T["tools.py 執行工具"]
@@ -19,6 +22,8 @@ flowchart TD
     X --> L[("寫入對話紀錄<br/>chat_messages / tool_calls<br/>security_events")]
     L --> O["顯示回覆給使用者"]
     O --> U
+    W -. "閒置逾時" .-> DEL["DELETE /api/chat/id<br/>清除後端 session"]
+    DEL -.-> API
     T -. "驗證嘗試" .-> AU[("auth_attempts")]
     T -. "調額申請" .-> LR[("limit_increase_requests")]
 ```
@@ -27,3 +32,6 @@ flowchart TD
 - **tool-use 迴圈**：Claude 回傳 `tool_use` 時，由 `tools.py` 執行並把結果回填，直到 `end_turn` 才輸出給使用者。
 - **程式碼守門**：帳戶工具不接受卡號參數，只讀 session 內已驗證的卡；未驗證一律回錯誤。
 - **輸出前遮罩**：回覆與寫入對話紀錄前，都先經 `guardrails.py` 遮罩卡號。
+- **兩個入口**：CLI（`main.py`）與網頁（前端對話框 → `api.py`）共用同一個 `ChatAgent`，安全限制不因入口而異。
+- **網頁 session**：`session_id` 由伺服器發放，驗證狀態只存在後端記憶體；同一段對話一次只處理一則訊息。前端重新整理即為新對話。
+- **閒置清除**：前端 2 分鐘提醒、再 2 分鐘結束並呼叫 `DELETE /api/chat/{session_id}`；後端另有 5 分鐘閒置上限與 200 段對話上限當保險。

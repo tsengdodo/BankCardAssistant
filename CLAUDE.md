@@ -4,15 +4,24 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案概述
 
-銀行信用卡客服 chatbot（AI 應用工程師面試練習專案）：Python 3.9 + Anthropic SDK，CLI 介面，SQLite 儲存。需求原文見 `requirement001.md`，其 7 個測試情境是驗收標準。設計文件（Mermaid）在 `docs/`：`system-flow.md`、`user-flow.md`、`er-model.md`。
+銀行信用卡客服 chatbot：Python 3.9 + Anthropic SDK，CLI 介面，SQLite 儲存。需求原文見 `requirement001.md`，其 7 個測試情境是驗收標準。設計文件（Mermaid）在 `docs/`：`system-flow.md`、`user-flow.md`、`er-model.md`。
+
+專案分為 `backend/`（Python：`main.py`、`src/`、`db/`、`tests/`）與 `frontend/`（React + Vite + TypeScript + Tailwind + shadcn/ui 的銀行首頁與智能小助理對話框）。`prototype/` 是前端的單檔 HTML 設計稿。下文的後端路徑（`src/`、`db/`、`tests/`、`pytest`）都相對於 `backend/`。前端對話框經 `frontend/src/lib/chat-api.ts`（唯一出口）呼叫 `backend/api.py` 的 FastAPI。
 
 ## 常用指令
 
 ```bash
-source .venv/bin/activate                # 或直接用 .venv/bin/python
+source .venv/bin/activate                # 或直接用 .venv/bin/python（.venv 與 .env 在專案根目錄）
+cd backend
 pip install -r requirements.txt
-python db/seed.py                        # 重建 db/bank.db（會刪除舊檔）
+python db/seed.py                        # 重建 backend/db/bank.db（會刪除舊檔）
 python main.py                           # CLI 對話，需要 .env 內的 ANTHROPIC_API_KEY
+
+# 網頁版：兩個終端機，.env 需有 ANTHROPIC_API_KEY
+cd backend && ../.venv/bin/python -m uvicorn api:app --port 8000   # 後端 API（無 --reload，改程式要重啟）
+cd frontend && npm install && npm run dev                          # 前端 http://127.0.0.1:5173，/api 代理到 8000 埠
+npm run build                            # (frontend/) tsc -b && vite build
+npm run lint                             # (frontend/) oxlint
 
 pytest                                   # 離線測試（預設排除 live），不需要 API key
 pytest tests/test_tools.py::test_confirm_blocked_in_same_turn_as_request   # 單一測試
@@ -20,14 +29,20 @@ pytest -m live                           # 真實 API 的 7 個情境（9 個測
 ```
 
 - `pytest.ini` 的 `addopts = -m "not live"` 讓 live 測試預設不跑；`pythonpath = .` 讓測試能 import `src` 與 `db`。
-- 沒有設定 linter / formatter。
-- `.env`、`db/bank.db`、`.venv/` 都被 `.gitignore` 排除；`.env.example` 有納入版控。
+- 後端沒有設定 linter / formatter；前端有 oxlint。
+- `.env`、`backend/db/bank.db`、`.venv/`、`node_modules/`、`dist/` 都被 `.gitignore` 排除；`.env.example` 有納入版控。
+
+## Commit 前的固定動作
+- 使用者要求 commit 時，先列出檔案與 commit 訊息草稿，等使用者確認或修改後才執行。
+- 草稿同時要**評估 `docs/` 是否需要更新**（`system-flow.md`、`user-flow.md`、`er-model.md`）：只要程式碼改了流程、入口、工具、資料表或限制，就要先更新文件，避免規格與程式碼落差。評估結果（要改什麼，或「無需更新」及理由）一併寫在草稿裡。
 
 ## 架構
 
 核心原則：**安全限制由程式碼強制，不只靠 system prompt**。prompt（`src/prompts.py`）只是第一道防線，即使模型被誘導，工具層也拿不到未授權資料。
 
-請求流程：`main.py` → `ChatAgent.run_turn`（`src/agent.py`）→ Claude API → 若 `stop_reason == "tool_use"` 交給 `ToolExecutor.execute`（`src/tools.py`）→ SQL 只在 `src/db.py` → 結果回填給模型，直到 `end_turn`。
+網頁請求流程：`frontend` 對話框 → `POST /api/chat`（`backend/api.py`，Vite 開發時代理）→ 依 `session_id` 取得或建立 `ChatAgent`（記憶體內、每段對話一把鎖、後端閒置 5 分鐘清除）→ 之後同下。`session_id` 由伺服器發放。前端閒置 2 分鐘提醒、再 2 分鐘結束，結束時呼叫 `DELETE /api/chat/{session_id}`（計時邏輯在 `ChatWidget.tsx`）。
+
+CLI 請求流程：`main.py` → `ChatAgent.run_turn`（`src/agent.py`）→ Claude API → 若 `stop_reason == "tool_use"` 交給 `ToolExecutor.execute`（`src/tools.py`）→ SQL 只在 `src/db.py` → 結果回填給模型，直到 `end_turn`。
 
 需要跨檔案才能看懂的設計：
 

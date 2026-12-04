@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>努比銀行 Nooby Bank｜首頁 Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  /* 設計 token：色票來自 UI-UX-Pro-Max（Trust navy + premium gold），字體為 Financial Trust 配對 */
+  :root {
+    --primary: #0F172A;
+    --secondary: #1E3A8A;
+    --accent: #A16207;
+    --accent-soft: #FEF3C7;
+    --bg: #F8FAFC;
+    --card: #FFFFFF;
+    --fg: #020617;
+    --muted: #E8ECF1;
+    --muted-fg: #475569;
+    --border: #E2E8F0;
+    --ring: #1E3A8A;
+    --radius: 6px;
+    --font: "IBM Plex Sans", "Noto Sans TC", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html { scroll-behavior: smooth; }
+  body { font-family: var(--font); background: var(--bg); color: var(--fg); line-height: 1.6; font-size: 16px; }
+  a { color: inherit; text-decoration: none; }
+  :focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  .skip { position: absolute; left: -999px; top: 8px; background: #fff; padding: 8px 12px; z-index: 100; }
+  .skip:focus { left: 8px; }
+
+  /* 頁首 */
+  header.top { background: var(--card); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; }
+  .top .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; gap: 24px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--primary); }
+  .brand-name { display: flex; flex-direction: column; line-height: 1.2; }
+  .brand-en { font-size: 12px; font-weight: 500; color: var(--muted-fg); letter-spacing: .04em; }
+  .brand-mark { width: 28px; height: 28px; background: var(--primary); border-radius: 4px; display: grid; place-items: center; }
+  .brand-mark svg { width: 16px; height: 16px; }
+  nav.main { display: flex; gap: 28px; font-size: 15px; color: var(--muted-fg); }
+  nav.main a { padding: 20px 0; border-bottom: 2px solid transparent; }
+  nav.main a:hover, nav.main a[aria-current] { color: var(--primary); border-color: var(--accent); }
+  .menu-btn { display: none; width: 44px; height: 44px; border: 1px solid var(--border); background: var(--card); color: var(--primary); border-radius: var(--radius); cursor: pointer; place-items: center; }
+  .menu-btn svg { width: 22px; height: 22px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px; border-radius: var(--radius); font: 600 15px var(--font); cursor: pointer; border: 1px solid transparent; transition: background-color .2s, border-color .2s; }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-primary:hover { background: var(--secondary); }
+  .btn-gold { background: var(--accent); color: #fff; }
+  .btn-gold:hover { background: #854d0e; }
+  .btn-line { border-color: rgba(255,255,255,.4); color: #fff; }
+  .btn-line:hover { background: rgba(255,255,255,.1); }
+
+  /* Hero：整頁唯一的大視覺是一張卡片 */
+  .hero { background: var(--primary); color: #fff; }
+  .hero .wrap { display: grid; grid-template-columns: 1.1fr .9fr; gap: 48px; align-items: center; padding-top: 72px; padding-bottom: 72px; }
+  .hero h1 { font-size: clamp(30px, 4.4vw, 46px); line-height: 1.25; font-weight: 700; letter-spacing: 0; }
+  .hero p { margin-top: 16px; color: #CBD5E1; max-width: 34em; }
+  .hero .actions { margin-top: 32px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .card-visual { position: relative; aspect-ratio: 1.586; max-width: 400px; width: 100%; justify-self: end; border-radius: 14px; padding: 28px; color: #fff;
+    background: linear-gradient(135deg, #1E3A8A 0%, #172554 60%, #0B1230 100%); box-shadow: 0 24px 48px -12px rgba(0,0,0,.5); display: flex; flex-direction: column; justify-content: space-between; transform: rotate(-3deg); }
+  .card-visual .chip { width: 44px; height: 34px; border-radius: 6px; background: linear-gradient(135deg, #FCD34D, #A16207); }
+  .card-visual .num { font-size: 20px; font-weight: 500; letter-spacing: .14em; font-variant-numeric: tabular-nums; }
+  .card-visual .row { display: flex; justify-content: space-between; align-items: flex-end; font-size: 13px; color: #BFDBFE; }
+  .card-visual .name { font-size: 15px; color: #fff; font-weight: 500; }
+
+  /* 快速服務：一條分隔列表，而非一排相同卡片 */
+  .quick { background: var(--card); border-bottom: 1px solid var(--border); }
+  .quick ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .quick li + li { border-left: 1px solid var(--border); }
+  .quick a { display: flex; align-items: center; gap: 14px; padding: 24px 20px; min-height: 88px; transition: background-color .2s; }
+  .quick a:hover { background: var(--bg); }
+  .quick svg { width: 28px; height: 28px; flex: none; color: var(--secondary); }
+  .quick strong { display: block; font-size: 16px; }
+  .quick span { font-size: 14px; color: var(--muted-fg); }
+
+  section.block { padding: 72px 0; }
+  h2 { font-size: 28px; line-height: 1.3; color: var(--primary); }
+  .lead { color: var(--muted-fg); margin-top: 8px; max-width: 40em; }
+
+  /* 信用卡：一大一小，視覺有主次 */
+  .cards { margin-top: 36px; display: grid; grid-template-columns: 1.4fr 1fr; gap: 24px; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 32px; }
+  .panel.big { background: var(--accent-soft); border-color: #FDE68A; }
+  .panel h3 { font-size: 22px; color: var(--primary); }
+  .panel p { margin-top: 10px; color: var(--muted-fg); }
+  .panel ul { margin: 16px 0 24px; padding-left: 20px; color: var(--fg); }
+  .panel li { margin-top: 4px; }
+  .textlink { font-weight: 600; color: var(--secondary); border-bottom: 2px solid currentColor; padding-bottom: 1px; }
+
+  /* 安全提醒 */
+  .notice { background: var(--muted); }
+  .notice .wrap { display: flex; gap: 16px; align-items: flex-start; padding-top: 28px; padding-bottom: 28px; }
+  .notice svg { width: 24px; height: 24px; flex: none; color: var(--accent); margin-top: 2px; }
+  .notice p { color: var(--primary); }
+
+  footer { background: var(--primary); color: #94A3B8; font-size: 14px; }
+  footer .wrap { padding-top: 32px; padding-bottom: calc(32px + 72px); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+  /* 智能小助理：金色是整頁唯一的強調位置 */
+  .launcher { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); z-index: 50; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 22px 0 16px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font: 600 16px var(--font); cursor: pointer; box-shadow: 0 10px 24px -6px rgba(15,23,42,.45); transition: background-color .2s, transform .2s; }
+  .launcher:hover { background: #854d0e; }
+  .launcher svg { width: 26px; height: 26px; }
+  .launcher[aria-expanded="true"] { display: none; }
+
+  .chat { position: fixed; right: 24px; bottom: 24px; z-index: 60; width: 380px; max-width: calc(100vw - 32px); height: 560px; max-height: calc(100dvh - 48px); background: var(--card); border-radius: 14px; box-shadow: 0 24px 56px -12px rgba(15,23,42,.45); display: flex; flex-direction: column; overflow: hidden; transform-origin: bottom right; }
+  .chat[hidden] { display: none; }
+  .chat.open { animation: pop .22s ease-out; }
+  @keyframes pop { from { opacity: 0; transform: scale(.92) translateY(8px); } to { opacity: 1; transform: none; } }
+  .chat-head { background: var(--primary); color: #fff; padding: 14px 16px; display: flex; align-items: center; gap: 12px; }
+  .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); display: grid; place-items: center; flex: none; }
+  .avatar svg { width: 22px; height: 22px; }
+  .chat-head h2 { color: #fff; font-size: 16px; line-height: 1.3; }
+  .chat-head small { color: #CBD5E1; font-size: 13px; }
+  .chat-head .close { margin-left: auto; width: 44px; height: 44px; border: 0; background: transparent; color: #fff; border-radius: 50%; cursor: pointer; display: grid; place-items: center; }
+  .chat-head .close:hover { background: rgba(255,255,255,.12); }
+  .chat-head .close svg { width: 20px; height: 20px; }
+  body.chat-lock { overflow: hidden; }
+  .msgs { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); }
+  .bubble { max-width: 82%; padding: 10px 14px; border-radius: 12px; font-size: 15px; line-height: 1.55; }
+  .bot { align-self: flex-start; background: var(--card); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+  .me { align-self: flex-end; background: var(--secondary); color: #fff; border-bottom-right-radius: 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip-btn { min-height: 44px; padding: 0 14px; border: 1px solid var(--secondary); color: var(--secondary); background: var(--card); border-radius: 999px; font: 500 14px var(--font); cursor: pointer; }
+  .chip-btn:hover { background: #EFF6FF; }
+  .safe { padding: 8px 16px; font-size: 12.5px; color: var(--muted-fg); background: var(--muted); }
+  .compose { display: flex; gap: 8px; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--card); }
+  .compose input { flex: 1; min-height: 44px; border: 1px solid #94A3B8; border-radius: var(--radius); padding: 0 12px; font: 16px var(--font); }
+  .compose button { min-width: 64px; }
+
+  @media (max-width: 860px) {
+    .top .wrap { gap: 12px; }
+    .top .login { margin-left: auto; }
+    .menu-btn { display: grid; }
+    nav.main { display: none; position: absolute; left: 0; right: 0; top: 64px; flex-direction: column; gap: 0; background: var(--card); border-bottom: 1px solid var(--border); box-shadow: 0 12px 24px -12px rgba(15,23,42,.25); padding: 8px 24px 16px; }
+    header.top.menu-open nav.main { display: flex; }
+    nav.main a { padding: 14px 0; min-height: 48px; border-bottom: 1px solid var(--border); }
+    nav.main a:last-child { border-bottom: 0; }
+    .hero .wrap { grid-template-columns: 1fr; padding-top: 48px; padding-bottom: 56px; }
+    .card-visual { justify-self: start; transform: none; }
+    .quick ul { grid-template-columns: 1fr 1fr; }
+    .quick li:nth-child(3) { border-left: 0; }
+    .quick li:nth-child(n+3) { border-top: 1px solid var(--border); }
+    .cards { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 480px) {
+    .chat { right: 0; bottom: 0; width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+    .chat-head { padding-top: calc(14px + env(safe-area-inset-top)); }
+    .launcher { right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到主要內容</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10l8-6 8 6v10"/><path d="M9 20v-6h6v6"/></svg></span>
+      <span class="brand-name">努比銀行<span class="brand-en">Nooby Bank</span></span>
+    </a>
+    <nav class="main" id="main-nav" aria-label="主選單">
+      <a href="#" aria-current="page">首頁</a>
+      <a href="#cards">信用卡</a>
+      <a href="#">貸款</a>
+      <a href="#">投資理財</a>
+      <a href="#">優惠活動</a>
+    </nav>
+    <a class="btn btn-primary login" href="#">登入網路銀行</a>
+    <button class="menu-btn" id="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="開啟選單">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap">
+      <div>
+        <h1>卡片的事，<br>問一句就有答案</h1>
+        <p>查詢額度與帳單、申請調額、掛失補發。智能小助理全天候協助，需要時再轉接專人。</p>
+        <div class="actions">
+          <button class="btn btn-gold" type="button" data-open-chat>詢問智能小助理</button>
+          <a class="btn btn-line" href="#cards">瀏覽信用卡</a>
+        </div>
+      </div>
+      <div class="card-visual" role="img" aria-label="信用卡示意圖，卡號僅顯示末四碼 1234">
+        <div class="chip"></div>
+        <div class="num">•••• •••• •••• 1234</div>
+        <div class="row"><span class="name">WANG XIAO MING</span><span>有效期限 08/29</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="quick" aria-label="快速服務">
+    <div class="wrap">
+      <ul>
+        <li><a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg><div><strong>帳單與額度</strong><span>本期應繳、可用額度</span></div></a></li>
+        <li><a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18l6-6 4 4 6-8"/><path d="M15 8h5v5"/></svg><div><strong>申請調額</strong><span>提高信用額度</span></div></a></li>
+        <li><a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><div><strong>掛失補發</strong><span>卡片遺失或被盜</span></div></a></li>
+        <li><a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><div><strong>繳費期限</strong><span>查詢繳款日與方式</span></div></a></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="block" id="cards">
+    <div class="wrap">
+      <h2>選一張適合日常的卡</h2>
+      <p class="lead">依消費習慣挑選，年費與回饋條件寫在最前面。</p>
+      <div class="cards">
+        <article class="panel big">
+          <h3>日常現金回饋卡</h3>
+          <p>超市、餐飲與交通固定回饋，不用記活動日期。</p>
+          <ul>
+            <li>國內一般消費 1% 回饋</li>
+            <li>指定通路最高 3%</li>
+            <li>首年免年費</li>
+          </ul>
+          <a class="textlink" href="#">查看卡片詳情</a>
+        </article>
+        <article class="panel">
+          <h3>旅遊白金卡</h3>
+          <p>海外刷卡回饋與機場接送。</p>
+          <p style="margin-top:16px"><a class="textlink" href="#">比較卡片</a></p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <aside class="notice" aria-label="安全提醒">
+    <div class="wrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>
+      <p>本行不會以電話、簡訊或智能小助理索取完整卡號、密碼或驗證碼。遇到可疑來電，請直接撥打卡片背面客服專線。</p>
+    </div>
+  </aside>
+</main>
+
+<footer>
+  <div class="wrap"><span>© 努比銀行 Nooby Bank（Prototype，非真實金融機構）</span><span>客服專線 0800-000-000</span></div>
+</footer>
+
+<!-- 智能小助理 -->
+<button class="launcher" id="launcher" type="button" aria-expanded="false" aria-controls="chat" data-open-chat>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12c0 4-3.6 7-8 7-1.2 0-2.3-.2-3.3-.6L4 20l1.3-3.7C4.5 15.1 4 13.6 4 12c0-4 3.6-7 8-7s8 3 8 7z"/><path d="M9 11.5h.01M12 11.5h.01M15 11.5h.01"/></svg>
+  智能小助理
+</button>
+
+<div class="chat" id="chat" role="dialog" aria-modal="false" aria-labelledby="chat-title" hidden>
+  <div class="chat-head">
+    <span class="avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.7 1.8 1.8.7-1.8.7L18 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg></span>
+    <div><h2 id="chat-title">智能小助理</h2><small>信用卡客服・全天候服務</small></div>
+    <button class="close" type="button" id="close" aria-label="關閉對話視窗"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="msgs" id="msgs" role="log" aria-live="polite">
+    <div class="bubble bot">您好，我是智能小助理。可以協助查詢額度、帳單、申請調額或掛失。請問需要什麼？</div>
+    <div class="chips" id="chips">
+      <button class="chip-btn" type="button">查詢可用額度</button>
+      <button class="chip-btn" type="button">申請提高額度</button>
+      <button class="chip-btn" type="button">信用卡掛失</button>
+    </div>
+  </div>
+  <div class="safe">請勿在對話中輸入完整卡號或密碼。</div>
+  <form class="compose" id="form">
+    <label for="input" style="position:absolute;left:-999px">輸入訊息</label>
+    <input id="input" type="text" placeholder="輸入您的問題" autocomplete="off">
+    <button class="btn btn-primary" type="submit">送出</button>
+  </form>
+</div>
+
+<script>
+  const chat = document.getElementById('chat'), launcher = document.getElementById('launcher');
+  const msgs = document.getElementById('msgs'), input = document.getElementById('input');
+  const phone = window.matchMedia('(max-width: 480px)');
+  const vv = window.visualViewport;
+  // 手機全螢幕時：鎖住背景捲動，並讓對話框跟著「可視區域」縮放，避免被虛擬鍵盤蓋住
+  function fitChat() {
+    if (chat.hidden || !phone.matches || !vv) { chat.style.height = chat.style.top = chat.style.bottom = ''; return; }
+    chat.style.height = vv.height + 'px';
+    chat.style.top = vv.offsetTop + 'px';
+    chat.style.bottom = 'auto';
+    msgs.scrollTop = msgs.scrollHeight;
+  }
+  function openChat() {
+    chat.hidden = false; chat.classList.add('open'); launcher.setAttribute('aria-expanded', 'true');
+    if (phone.matches) document.body.classList.add('chat-lock');
+    fitChat(); input.focus();
+  }
+  function closeChat() {
+    chat.hidden = true; launcher.setAttribute('aria-expanded', 'false');
+    document.body.classList.remove('chat-lock'); fitChat(); launcher.focus();
+  }
+  if (vv) { vv.addEventListener('resize', fitChat); vv.addEventListener('scroll', fitChat); }
+  phone.addEventListener('change', () => { document.body.classList.toggle('chat-lock', phone.matches && !chat.hidden); fitChat(); });
+
+  // 手機選單
+  const topbar = document.querySelector('header.top'), menuBtn = document.getElementById('menu-btn');
+  function setMenu(open) { topbar.classList.toggle('menu-open', open); menuBtn.setAttribute('aria-expanded', open); menuBtn.setAttribute('aria-label', open ? '關閉選單' : '開啟選單'); }
+  menuBtn.addEventListener('click', () => setMenu(!topbar.classList.contains('menu-open')));
+  document.querySelectorAll('#main-nav a').forEach(a => a.addEventListener('click', () => setMenu(false)));
+  window.matchMedia('(min-width: 861px)').addEventListener('change', e => { if (e.matches) setMenu(false); });
+  document.querySelectorAll('[data-open-chat]').forEach(b => b.addEventListener('click', openChat));
+  document.getElementById('close').addEventListener('click', closeChat);
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (!chat.hidden) closeChat();
+    else if (topbar.classList.contains('menu-open')) { setMenu(false); menuBtn.focus(); }
+  });
+  function add(text, cls) { const d = document.createElement('div'); d.className = 'bubble ' + cls; d.textContent = text; msgs.appendChild(d); msgs.scrollTop = msgs.scrollHeight; }
+  function send(text) {
+    if (!text.trim()) return;
+    add(text, 'me');
+    document.getElementById('chips')?.remove();
+    setTimeout(() => add('（示意回覆）為保護您的帳戶，請先提供卡號末四碼與生日完成身分驗證。', 'bot'), 500);
+  }
+  document.getElementById('form').addEventListener('submit', e => { e.preventDefault(); send(input.value); input.value = ''; });
+  document.querySelectorAll('.chip-btn').forEach(b => b.addEventListener('click', () => send(b.textContent)));
+</script>
+</body>
+</html>

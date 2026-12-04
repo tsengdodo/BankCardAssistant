@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>示範銀行｜版本 B（未使用 skill 的一般做法）</title>
+<style>
+  :root { --brand: #0E7C66; --brand-dark: #095C4C; --brand-light: #E6F4F1; --text: #1F2937; --gray: #6B7280; --bg: #FFFFFF; }
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif; color: var(--text); line-height: 1.6; }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+
+  header { position: sticky; top: 0; background: #fff; box-shadow: 0 1px 8px rgba(0,0,0,.08); z-index: 10; }
+  header .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+  .logo { font-size: 20px; font-weight: 700; color: var(--brand); }
+  nav { display: flex; gap: 24px; color: var(--gray); }
+  nav a:hover { color: var(--brand); }
+  .btn { display: inline-block; padding: 10px 22px; border-radius: 999px; background: var(--brand); color: #fff; font-weight: 600; border: 0; cursor: pointer; font-size: 15px; }
+  .btn:hover { background: var(--brand-dark); }
+  .btn.white { background: #fff; color: var(--brand); }
+
+  .hero { background: linear-gradient(135deg, #0E7C66, #14B8A6); color: #fff; text-align: center; padding: 96px 20px; }
+  .hero h1 { font-size: 40px; line-height: 1.3; }
+  .hero p { margin: 16px auto 28px; max-width: 520px; opacity: .92; }
+
+  .features { padding: 72px 0; background: #F9FAFB; }
+  .features h2, .promo h2 { text-align: center; font-size: 28px; margin-bottom: 36px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+  .feature { background: #fff; border-radius: 16px; padding: 28px; box-shadow: 0 4px 16px rgba(0,0,0,.06); text-align: center; }
+  .feature .ico { width: 56px; height: 56px; border-radius: 50%; background: var(--brand-light); color: var(--brand); display: grid; place-items: center; margin: 0 auto 16px; font-size: 24px; }
+  .feature h3 { margin-bottom: 8px; }
+  .feature p { color: var(--gray); font-size: 15px; }
+
+  .promo { padding: 72px 0; }
+  .promo .box { background: var(--brand-light); border-radius: 20px; padding: 40px; display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
+  .promo h2 { text-align: left; margin: 0 0 8px; }
+
+  footer { background: #111827; color: #9CA3AF; text-align: center; padding: 28px 20px; font-size: 14px; }
+
+  /* 小助理 */
+  #fab { position: fixed; right: 24px; bottom: 24px; width: 60px; height: 60px; border-radius: 50%; border: 0; background: var(--brand); color: #fff; cursor: pointer; box-shadow: 0 6px 20px rgba(14,124,102,.45); display: grid; place-items: center; z-index: 50; }
+  #fab:hover { background: var(--brand-dark); }
+  #fab svg { width: 28px; height: 28px; }
+  #win { position: fixed; right: 24px; bottom: 96px; width: 360px; max-width: calc(100vw - 32px); height: 500px; background: #fff; border-radius: 16px; box-shadow: 0 12px 40px rgba(0,0,0,.2); display: none; flex-direction: column; overflow: hidden; z-index: 60; }
+  #win.show { display: flex; }
+  .wh { background: var(--brand); color: #fff; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+  .wh button { background: none; border: 0; color: #fff; font-size: 22px; cursor: pointer; }
+  #log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: #F3F4F6; }
+  .b { max-width: 80%; padding: 9px 13px; border-radius: 14px; font-size: 15px; }
+  .b.bot { background: #fff; align-self: flex-start; }
+  .b.me { background: var(--brand); color: #fff; align-self: flex-end; }
+  #f { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #E5E7EB; }
+  #f input { flex: 1; padding: 10px 12px; border: 1px solid #D1D5DB; border-radius: 999px; font-size: 15px; }
+  #f button { padding: 0 16px; border-radius: 999px; border: 0; background: var(--brand); color: #fff; cursor: pointer; }
+
+  @media (max-width: 760px) { nav { display: none; } .grid { grid-template-columns: 1fr; } .hero h1 { font-size: 30px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="logo" href="#">示範銀行</a>
+    <nav><a href="#">信用卡</a><a href="#">貸款</a><a href="#">投資理財</a><a href="#">優惠活動</a></nav>
+    <a class="btn" href="#">登入</a>
+  </div>
+</header>
+
+<section class="hero">
+  <h1>您的信用卡好幫手</h1>
+  <p>查額度、看帳單、申請調額，一次搞定。</p>
+  <a class="btn white" href="#">立即申辦</a>
+</section>
+
+<section class="features">
+  <div class="wrap">
+    <h2>熱門服務</h2>
+    <div class="grid">
+      <div class="feature"><div class="ico">💳</div><h3>帳單查詢</h3><p>隨時查看本期應繳金額與繳款日。</p></div>
+      <div class="feature"><div class="ico">📈</div><h3>額度調整</h3><p>線上申請提高信用額度。</p></div>
+      <div class="feature"><div class="ico">🔒</div><h3>掛失補發</h3><p>卡片遺失立即停用並補發。</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="promo">
+  <div class="wrap">
+    <div class="box">
+      <div><h2>新戶首刷禮</h2><p>核卡後 30 天內刷滿 3,000 元，享現金回饋。</p></div>
+      <a class="btn" href="#">了解更多</a>
+    </div>
+  </div>
+</section>
+
+<footer>© 示範銀行（Prototype，非真實金融機構）</footer>
+
+<button id="fab" aria-label="開啟智能小助理">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>
+</button>
+
+<div id="win" role="dialog" aria-label="智能小助理">
+  <div class="wh"><span>智能小助理</span><button id="x" aria-label="關閉">×</button></div>
+  <div id="log"><div class="b bot">您好，我是智能小助理，有什麼可以幫您？</div></div>
+  <form id="f"><input id="in" placeholder="輸入訊息…" autocomplete="off"><button>送出</button></form>
+</div>
+
+<script>
+  const win = document.getElementById('win'), log = document.getElementById('log'), inp = document.getElementById('in');
+  document.getElementById('fab').onclick = () => { win.classList.toggle('show'); inp.focus(); };
+  document.getElementById('x').onclick = () => win.classList.remove('show');
+  function add(t, c) { const d = document.createElement('div'); d.className = 'b ' + c; d.textContent = t; log.appendChild(d); log.scrollTop = log.scrollHeight; }
+  document.getElementById('f').onsubmit = e => {
+    e.preventDefault();
+    if (!inp.value.trim()) return;
+    add(inp.value, 'me'); inp.value = '';
+    setTimeout(() => add('（示意回覆）請先提供卡號末四碼與生日完成身分驗證。', 'bot'), 500);
+  };
+</script>
+</body>
+</html>

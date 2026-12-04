@@ -37,3 +37,6 @@ node_modules/
 
 # ===== 每日報告（僅本機存檔）=====
 dailyReport/
+
+# ===== Frontend build =====
+dist/
