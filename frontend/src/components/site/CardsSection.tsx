@@ -1,3 +1,4 @@
+/** 首頁信用卡介紹區塊。 */
 export function CardsSection() {
   return (
     <section id="cards" className="py-[72px]">

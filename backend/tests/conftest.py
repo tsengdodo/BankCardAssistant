@@ -15,6 +15,7 @@ DEFAULT_TEST_DATABASE_URL = "postgresql://bank:bank_local_dev@localhost:5432/ban
 
 
 def test_database_url() -> str:
+    """回傳測試資料庫連線字串：環境變數 TEST_DATABASE_URL，未設定時用本機 bank_test。"""
     return os.getenv("TEST_DATABASE_URL") or DEFAULT_TEST_DATABASE_URL
 
 
@@ -23,6 +24,7 @@ test_database_url.__test__ = False  # 名稱以 test_ 開頭，避免被 pytest 
 
 @pytest.fixture
 def fresh_conn():
+    """每個測試前清空並重建測試資料庫，提供一條連線；TEST_DATABASE_URL 與 DATABASE_URL 相同時拒絕執行。"""
     url = test_database_url()
     if url == db.database_url():
         pytest.fail("TEST_DATABASE_URL 與 DATABASE_URL 相同，測試會清空開發資料庫，已中止。")

@@ -12,11 +12,13 @@ import { fetchAuthStatus, LOGGED_OUT, logout, type AuthState } from '@/lib/auth-
 // 登入中時定期向後端確認狀態，讓 15 分鐘閒置登出能反映在畫面上
 const AUTH_POLL_MS = 60 * 1000
 
+/** 頁面根元件：管理網銀登入狀態、登入視窗與小助理的開關，並組合首頁各區塊。 */
 export default function App() {
   const [chatOpen, setChatOpen] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const [auth, setAuth] = useState<AuthState>(LOGGED_OUT)
 
+  /** 向後端查詢最新的登入狀態並更新畫面；後端沒開時維持原狀。 */
   const refreshAuth = useCallback(() => {
     fetchAuthStatus()
       .then(setAuth)
@@ -37,6 +39,7 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [auth.loggedIn, refreshAuth])
 
+  /** 登出網銀並把畫面切回未登入狀態。 */
   async function handleLogout() {
     await logout()
     setAuth(LOGGED_OUT)

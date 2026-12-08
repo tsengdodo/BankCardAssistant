@@ -131,6 +131,7 @@ _ALLOWED_ARGS = {
 
 
 def _not_authenticated(session: Session) -> Dict[str, Any]:
+    """未通過驗證時的工具回傳值；對話已鎖定時改回鎖定訊息。不含任何帳戶資料。"""
     if session.locked:
         return {
             "error": "session_locked",
@@ -143,6 +144,7 @@ def _not_authenticated(session: Session) -> Dict[str, Any]:
 
 
 def _card_not_selected() -> Dict[str, Any]:
+    """已驗證但有多張卡、尚未選卡時的工具回傳值，提示模型先呼叫 list_my_cards。"""
     return {
         "error": "card_not_selected",
         "message": "持卡人有多張卡，尚未選定要查詢的卡。請先呼叫 list_my_cards 讓使用者選擇。",
@@ -150,7 +152,9 @@ def _card_not_selected() -> Dict[str, Any]:
 
 
 class ToolExecutor:
+    """執行模型呼叫的工具，並在程式碼層強制驗證、本人卡片、調額上限與確認流程等限制。"""
     def __init__(self, conn, session: Session):
+        """綁定資料庫連線與這段對話的 Session，建立工具名稱到實作方法的對照表。"""
         self.conn = conn
         self.session = session
         self._handlers: Dict[str, Callable[..., Dict[str, Any]]] = {
@@ -168,6 +172,7 @@ class ToolExecutor:
         }
 
     def execute(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        """依名稱執行工具；丟棄 schema 以外的參數（例如被誘導塞入的 card_id），參數錯誤回 invalid_arguments。"""
         handler = self._handlers.get(name)
         if handler is None:
             return {"error": "unknown_tool", "message": f"沒有名為 {name} 的工具。"}
@@ -180,6 +185,7 @@ class ToolExecutor:
 
     # ===== 身分驗證 =====
     def verify_identity(self, last4: str, birthday: str, extra_factor: str = None):
+        """以末四碼 + 生日驗證身分；撞號時要求手機末三碼，失敗不透露哪一項錯，3 次鎖定。"""
         s = self.session
         if s.locked:
             return _not_authenticated(s)
@@ -223,6 +229,7 @@ class ToolExecutor:
         return {"status": "verified", "card_last4": card["card_last4"]}
 
     def _fail_verification(self, last4: str):
+        """驗證失敗：計次並寫入稽核紀錄，達上限時鎖定對話；回傳不透露錯誤欄位的結果。"""
         s = self.session
         s.failed_attempts += 1
         if s.failed_attempts >= MAX_FAILED_ATTEMPTS:
@@ -243,6 +250,7 @@ class ToolExecutor:
 
     @staticmethod
     def _valid_date(value: str) -> bool:
+        """檢查字串是否為 YYYY-MM-DD 格式的有效日期。"""
         try:
             datetime.strptime(value, "%Y-%m-%d")
             return True
@@ -285,6 +293,7 @@ class ToolExecutor:
         return True
 
     def _clear_pending_request(self) -> None:
+        """取消目前的待確認調額單（若有），並清除 Session 中的相關狀態。"""
         s = self.session
         if s.pending_request_id is not None:
             db.set_limit_request_status(self.conn, s.pending_request_id, "cancelled")
@@ -292,6 +301,7 @@ class ToolExecutor:
         s.pending_created_at_turn = None
 
     def _account_guard(self):
+        """帳戶工具的共用檢查：未驗證或尚未選卡時回傳錯誤，通過則回傳 None。"""
         if not self.session.authenticated:
             return _not_authenticated(self.session)
         if self.session.card_id is None:
@@ -308,6 +318,7 @@ class ToolExecutor:
 
     # ===== 選卡 =====
     def list_my_cards(self):
+        """列出可查詢的卡片（末四碼、卡別、是否為目前選定的卡）。"""
         if not self.session.authenticated:
             return _not_authenticated(self.session)
         return {
@@ -319,6 +330,7 @@ class ToolExecutor:
         }
 
     def select_card(self, last4: str):
+        """依末四碼選定要查詢的卡，只能從本人可選的卡中選；換卡會取消待確認的調額單。"""
         s = self.session
         if not s.authenticated:
             return _not_authenticated(s)
@@ -337,6 +349,7 @@ class ToolExecutor:
 
     # ===== 帳戶查詢 =====
     def get_statement(self):
+        """查詢目前選定卡片的本期帳單：期間、應繳金額、最低應繳、繳款截止日與繳款狀態。"""
         denied = self._account_guard()
         if denied:
             return denied
@@ -355,6 +368,7 @@ class ToolExecutor:
         }
 
     def get_available_credit(self):
+        """查詢目前選定卡片的信用額度與可用額度。"""
         denied = self._account_guard()
         if denied:
             return denied
@@ -363,6 +377,7 @@ class ToolExecutor:
         return {"card_last4": card["card_last4"], "currency": "TWD", **credit}
 
     def get_recent_transactions(self):
+        """查詢目前選定卡片最近 5 筆交易。"""
         denied = self._account_guard()
         if denied:
             return denied
@@ -375,6 +390,7 @@ class ToolExecutor:
 
     # ===== 調額申請 =====
     def request_limit_increase(self, amount: int, reason: str = ""):
+        """建立臨時調額申請：先檢查是否高於原額度、是否超過 150% 上限，再要求原因，最後只建立待確認單。"""
         s = self.session
         denied = self._account_guard()
         if denied:
@@ -428,6 +444,7 @@ class ToolExecutor:
         }
 
     def confirm_limit_increase(self):
+        """送出待確認的調額單；必須在建立之後又收到新的使用者訊息才可送出。"""
         s = self.session
         if not s.authenticated:
             return _not_authenticated(s)
@@ -450,6 +467,7 @@ class ToolExecutor:
         }
 
     def cancel_limit_increase(self):
+        """取消待確認的調額申請。"""
         s = self.session
         if not s.authenticated:
             return _not_authenticated(s)
@@ -462,6 +480,7 @@ class ToolExecutor:
 
     # ===== FAQ 與稽核 =====
     def search_faq(self, query: str):
+        """回傳全部 FAQ 讓模型依內容回答；不需要驗證。query 目前未用於篩選。"""
         rows = db.get_all_faq(self.conn)
         return {
             "instruction": "只能依下列內容回答；沒有相關內容就說明無法回答。",
@@ -469,6 +488,7 @@ class ToolExecutor:
         }
 
     def report_security_event(self, event_type: str, detail: str = None):
+        """記錄安全事件（提示注入、查他人資料、離題）；不需要驗證，類型不在清單內回錯誤。"""
         if event_type not in SECURITY_EVENT_TYPES:
             return {"error": "invalid_event_type", "allowed": SECURITY_EVENT_TYPES}
         db.log_security_event(self.conn, self.session.session_id, event_type, detail)

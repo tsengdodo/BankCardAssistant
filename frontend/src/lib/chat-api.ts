@@ -16,6 +16,7 @@ export async function endChatSession(): Promise<void> {
   }
 }
 
+/** 送出一則訊息並回傳小助理的回覆；後端開了新對話時，在回覆前加上提示。 */
 export async function sendChatMessage(text: string): Promise<string> {
   const res = await fetch('/api/chat', {
     method: 'POST',

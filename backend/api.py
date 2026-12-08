@@ -40,23 +40,27 @@ LOGIN_LOCKED_MESSAGE = "帳號已鎖定，請聯絡客服中心協助解鎖。"
 
 
 class ChatRequest(BaseModel):
+    """POST /api/chat 的請求內容：對話 session_id（第一則為 None）與使用者訊息。"""
     session_id: Optional[str] = None
     message: str = Field(min_length=1, max_length=1000)
 
 
 class ChatResponse(BaseModel):
+    """POST /api/chat 的回應：session_id、助理回覆，以及是否因舊對話失效而開了新對話。"""
     session_id: str
     reply: str
     session_reset: bool = False  # True 表示舊 session 已過期，已建立新對話（驗證狀態需重來）
 
 
 class LoginRequest(BaseModel):
+    """POST /api/auth/login 的請求內容：身分證字號、使用者代號、密碼。"""
     national_id: str = Field(min_length=1, max_length=20)
     username: str = Field(min_length=1, max_length=50)
     password: str = Field(min_length=1, max_length=128)
 
 
 class AuthStatus(BaseModel):
+    """登入狀態回應：是否已登入網銀，以及遮罩後的姓名。"""
     logged_in: bool
     name_masked: Optional[str] = None
 
@@ -71,6 +75,7 @@ def mask_name(name: str) -> str:
 
 
 def _token_hash(token: str) -> str:
+    """回傳 cookie token 的 SHA-256；資料庫只存這個雜湊，不存 token 原值。"""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
@@ -87,13 +92,16 @@ def _current_login(token: Optional[str]) -> Optional[Dict[str, Any]]:
 
 
 class _Entry:
+    """記憶體中的一段網頁對話：ChatAgent、它專用的資料庫連線、處理鎖與最後使用時間。"""
     def __init__(self, agent: ChatAgent, conn) -> None:
+        """建立對話項目，last_used 從現在開始計算閒置時間。"""
         self.agent = agent
         self.conn = conn
         self.lock = threading.Lock()  # 同一個對話一次只處理一則訊息
         self.last_used = time.monotonic()
 
     def close(self) -> None:
+        """結束對話：寫入結束時間並關閉資料庫連線；等目前正在處理的訊息完成才關。"""
         with self.lock:
             try:
                 self.agent.close()
@@ -106,6 +114,7 @@ _sessions_lock = threading.Lock()
 
 
 def _evict_locked() -> None:
+    """清掉閒置超過 IDLE_TTL_SECONDS 的對話，數量超過上限時從最久沒用的開始清（呼叫前需持有 _sessions_lock）。"""
     now = time.monotonic()
     expired = [sid for sid, e in _sessions.items() if now - e.last_used > IDLE_TTL_SECONDS]
     while len(_sessions) - len(expired) >= MAX_SESSIONS:
@@ -116,6 +125,7 @@ def _evict_locked() -> None:
 
 
 def _get_or_create(session_id: Optional[str], login_customer_id: Optional[int] = None):
+    """依 session_id 取回既有對話，沒有（或已過期、或登入者換人）就建立新的；回傳 (session_id, 對話項目, 是否重新開始)。"""
     with _sessions_lock:
         _evict_locked()
         entry = _sessions.get(session_id) if session_id else None
@@ -143,6 +153,7 @@ def _get_or_create(session_id: Optional[str], login_customer_id: Optional[int] =
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    """API 啟動時若資料表不存在就建立種子資料；關閉時結束所有進行中的對話。"""
     from db import seed
 
     if not seed.is_initialized():
@@ -159,12 +170,14 @@ app = FastAPI(title="努比銀行 信用卡客服 API", lifespan=lifespan)
 
 @app.get("/api/health")
 def health() -> dict:
+    """健康檢查，供確認後端是否啟動。"""
     return {"status": "ok"}
 
 
 @app.post("/api/auth/login", response_model=AuthStatus)
 def login(req: LoginRequest, response: Response,
           nb_session: Optional[str] = Cookie(default=None)) -> AuthStatus:
+    """網銀登入：核對帳密、處理失敗計次與鎖定，成功時發 HttpOnly cookie 並回傳遮罩姓名。"""
     national_id = req.national_id.strip().upper()
     username = req.username.strip()
     if not re.fullmatch(r"[A-Z][12]\d{8}", national_id):
@@ -201,6 +214,7 @@ def login(req: LoginRequest, response: Response,
 
 @app.post("/api/auth/logout", status_code=204)
 def logout(nb_session: Optional[str] = Cookie(default=None)) -> Response:
+    """網銀登出：讓目前的 token 失效並清除 cookie；沒有登入也回 204。"""
     if nb_session:
         with closing(db.get_connection()) as conn:
             db.revoke_netbank_session(conn, _token_hash(nb_session))
@@ -212,6 +226,7 @@ def logout(nb_session: Optional[str] = Cookie(default=None)) -> Response:
 
 @app.get("/api/auth/me", response_model=AuthStatus)
 def me(nb_session: Optional[str] = Cookie(default=None)) -> AuthStatus:
+    """查詢目前登入狀態；有效時同時延長網銀的閒置期限。"""
     login_info = _current_login(nb_session)
     if login_info is None:
         return AuthStatus(logged_in=False)
@@ -230,6 +245,7 @@ def end_chat(session_id: str) -> Response:
 
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(req: ChatRequest, nb_session: Optional[str] = Cookie(default=None)) -> ChatResponse:
+    """處理一則對話訊息：先依 cookie 同步網銀登入狀態，再交給 ChatAgent 產生回覆。"""
     login_info = _current_login(nb_session)
     try:
         session_id, entry, reset = _get_or_create(

@@ -1,3 +1,4 @@
+/** 頁尾。 */
 export function SiteFooter() {
   return (
     <footer className="bg-primary text-sm text-slate-400">

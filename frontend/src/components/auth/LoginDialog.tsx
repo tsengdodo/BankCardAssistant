@@ -12,7 +12,10 @@ type LoginDialogProps = {
 
 const FIELD_CLASS = 'h-11 rounded-md border-slate-400 bg-card px-3 text-base md:text-base'
 
-// 使用原生 <dialog>：showModal() 內建焦點鎖定、Esc 關閉與背景遮罩
+/**
+ * 網銀登入視窗：身分證字號、使用者代號、密碼三欄，登入成功後通知上層更新狀態。
+ * 使用原生 <dialog>：showModal() 內建焦點鎖定、Esc 關閉與背景遮罩。
+ */
 export function LoginDialog({ open, onClose, onLoggedIn }: LoginDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [nationalId, setNationalId] = useState('')
@@ -28,11 +31,13 @@ export function LoginDialog({ open, onClose, onLoggedIn }: LoginDialogProps) {
     if (!open && el.open) el.close()
   }, [open])
 
+  /** 清空密碼與錯誤訊息（關閉視窗或登入成功時呼叫）。 */
   function reset() {
     setPassword('')
     setError(null)
   }
 
+  /** 送出登入表單：成功時清空欄位並通知上層，失敗時顯示錯誤並清空密碼。 */
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     if (submitting) return

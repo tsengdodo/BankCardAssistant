@@ -34,8 +34,10 @@ def _block_to_dict(block: Any) -> Dict[str, Any]:
 
 
 class ChatAgent:
+    """一段對話的代理人：保存對話歷史與 Session，負責和 Claude API 往返並執行工具。"""
     def __init__(self, conn, session: Optional[Session] = None, client: Any = None,
                  model: Optional[str] = None):
+        """建立對話：寫入 chat_sessions、準備工具執行器與 Claude client（測試可注入假 client）。"""
         self.conn = conn
         self.session = session or Session(session_id=db.create_chat_session(conn))
         self.tools = ToolExecutor(conn, self.session)
@@ -48,6 +50,7 @@ class ChatAgent:
         self.messages: List[Dict[str, Any]] = []
 
     def run_turn(self, user_text: str) -> str:
+        """處理一則使用者訊息：遮罩、記錄、呼叫模型並執行工具，直到模型給出最終回覆後回傳。"""
         self.session.user_turn += 1
         safe_text = mask_card_numbers(user_text)
         db.log_message(self.conn, self.session.session_id, "user", safe_text)
@@ -104,4 +107,5 @@ class ChatAgent:
             self.tools.apply_netbank_login(login["customer_id"], login["netbank_session_id"])
 
     def close(self) -> None:
+        """結束對話，在 chat_sessions 寫入結束時間。"""
         db.end_chat_session(self.conn, self.session.session_id)

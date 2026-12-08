@@ -18,6 +18,7 @@ type SiteHeaderProps = {
   onLogoutClick: () => void
 }
 
+/** 頁首：品牌、主選單（手機版可收合）與網銀登入 / 登出按鈕。 */
 export function SiteHeader({ auth, onLoginClick, onLogoutClick }: SiteHeaderProps) {
   const [menuState, setMenuOpen] = useState(false)
   const menuBtn = useRef<HTMLButtonElement>(null)
@@ -27,6 +28,7 @@ export function SiteHeader({ auth, onLoginClick, onLogoutClick }: SiteHeaderProp
 
   useEffect(() => {
     if (!menuOpen) return
+    /** 按 Esc 收起手機版選單，並把焦點還給選單按鈕。 */
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMenuOpen(false)

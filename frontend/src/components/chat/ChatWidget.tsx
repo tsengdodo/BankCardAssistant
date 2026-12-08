@@ -11,6 +11,7 @@ type Message = { id: number; role: 'bot' | 'me'; text: string; greeting?: boolea
 
 const GREETING_GUEST =
   '您好，我是智能小助理。可以協助查詢額度、帳單、申請調額或掛失。查詢帳戶資料前需要確認身分：您可以先登入網路銀行，或在對話中提供卡號末四碼與生日。請問需要什麼？'
+/** 依登入狀態產生開場招呼語。 */
 const greetingFor = (auth: AuthState) =>
   auth.loggedIn
     ? `${auth.nameMasked ?? ''} 您好，您已登入網路銀行，可以直接查詢額度、帳單或申請調額。請問需要什麼？`
@@ -32,6 +33,7 @@ let nextNoticeId = -1
 
 type ChatWidgetProps = { open: boolean; onOpenChange: (open: boolean) => void; auth: AuthState }
 
+/** 智能小助理：右下角開啟按鈕與對話視窗，負責收發訊息、閒置提醒與結束、手機全螢幕版面。 */
 export function ChatWidget({ open, onOpenChange, auth }: ChatWidgetProps) {
   const [messages, setMessages] = useState<Message[]>([{ id: 0, role: 'bot', text: '', greeting: true }])
   const [showChips, setShowChips] = useState(true)
@@ -50,11 +52,13 @@ export function ChatWidget({ open, onOpenChange, auth }: ChatWidgetProps) {
 
   const isPhone = useMediaQuery('(max-width: 480px)')
 
+  /** 記錄使用者有操作：解除閒置提醒狀態並重新開始計時。 */
   const markActive = useCallback(() => {
     setStatus((s) => (s === 'warned' ? 'active' : s))
     setActivityTick((t) => t + 1)
   }, [])
 
+  /** 開關對話視窗，同時視為一次操作。 */
   const setOpen = useCallback(
     (value: boolean) => {
       markActive()
@@ -63,6 +67,7 @@ export function ChatWidget({ open, onOpenChange, auth }: ChatWidgetProps) {
     [markActive, onOpenChange],
   )
 
+  /** 在對話中加入一則小助理訊息。 */
   const addBotMessage = useCallback((text: string) => {
     setMessages((m) => [...m, { id: nextId.current++, role: 'bot', text }])
   }, [])
@@ -96,6 +101,7 @@ export function ChatWidget({ open, onOpenChange, auth }: ChatWidgetProps) {
     return () => window.clearTimeout(timer)
   }, [armed, status, activityTick, addBotMessage])
 
+  /** 對話結束後重新開始：清空訊息、回到開場招呼語並重新計時。 */
   function restart() {
     setMessages([{ id: nextId.current++, role: 'bot', text: '', greeting: true }])
     setShowChips(true)
@@ -115,6 +121,7 @@ export function ChatWidget({ open, onOpenChange, auth }: ChatWidgetProps) {
   // Esc 關閉
   useEffect(() => {
     if (!open) return
+    /** 按 Esc 關閉對話視窗。 */
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false)
     }
@@ -134,6 +141,7 @@ export function ChatWidget({ open, onOpenChange, auth }: ChatWidgetProps) {
     const el = panel.current
     const vv = window.visualViewport
     if (!el || !vv || !open || !isPhone) return
+    /** 依可視區域調整對話視窗的高度與位置，並捲到最新訊息。 */
     const fit = () => {
       el.style.height = `${vv.height}px`
       el.style.top = `${vv.offsetTop}px`
@@ -154,6 +162,7 @@ export function ChatWidget({ open, onOpenChange, auth }: ChatWidgetProps) {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [messages])
 
+  /** 送出一則訊息給後端並顯示回覆；等待期間停止閒置計時，失敗時顯示錯誤訊息。 */
   async function send(text: string) {
     const content = text.trim()
     if (!content || waiting || status === 'ended') return
@@ -179,6 +188,7 @@ export function ChatWidget({ open, onOpenChange, auth }: ChatWidgetProps) {
     }
   }
 
+  /** 表單送出：清空輸入框並送出內容。 */
   function onSubmit(e: FormEvent) {
     e.preventDefault()
     const text = draft
