@@ -10,6 +10,7 @@ MAX_FAILED_ATTEMPTS = 3
 
 @dataclass
 class Session:
+    """一段對話的權限狀態，只存在後端：驗證結果、選定的卡、失敗次數、待確認的調額單等。"""
     session_id: Optional[int] = None
     customer_id: Optional[int] = None
     card_id: Optional[int] = None
@@ -25,6 +26,7 @@ class Session:
 
     @property
     def auth_status(self) -> str:
+        """寫入資料庫用的驗證狀態文字：locked、authenticated 或 unauthenticated。"""
         if self.locked:
             return "locked"
         return "authenticated" if self.authenticated else "unauthenticated"

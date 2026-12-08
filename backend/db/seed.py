@@ -165,6 +165,7 @@ def _statement_periods(statement_day: int, count: int) -> List[Tuple[date, date]
 
 
 def _random_time(rng: random.Random, start: date, end: date) -> datetime:
+    """在 start～end 之間隨機挑一天，回傳 7:00～23:59 之間的時間（交易時間用）。"""
     days = (end - start).days
     d = start + timedelta(days=rng.randint(0, days))
     return datetime(d.year, d.month, d.day, rng.randint(7, 23), rng.randint(0, 59), 0)
@@ -243,12 +244,14 @@ _ID_LETTER_CODES = {
 
 
 def _id_checksum_total(letter: str, digits: str) -> int:
+    """計算身分證字號的檢查碼加權總和；總和能被 10 整除才是有效字號。"""
     code = _ID_LETTER_CODES[letter]
     weights = [8, 7, 6, 5, 4, 3, 2, 1, 1]
     return code // 10 + (code % 10) * 9 + sum(int(d) * w for d, w in zip(digits, weights))
 
 
 def is_valid_national_id(national_id: str) -> bool:
+    """檢查身分證字號格式（英文字母 + 性別碼 1/2 + 8 碼數字）與檢查碼是否正確。"""
     if len(national_id) != 10 or national_id[0] not in _ID_LETTER_CODES:
         return False
     if national_id[1] not in "12" or not national_id[1:].isdigit():
@@ -290,6 +293,7 @@ def _seed_password_hash() -> str:
 
 
 def _insert(cur, customers, cards, statements, transactions) -> None:
+    """把持卡人、卡片、帳單、交易四種資料批次寫入資料庫。"""
     cur.executemany("INSERT INTO customers (name, birthday, phone) VALUES (%s, %s, %s)", customers)
     cur.executemany(
         "INSERT INTO cards (customer_id, card_last4, product_name, credit_limit, "

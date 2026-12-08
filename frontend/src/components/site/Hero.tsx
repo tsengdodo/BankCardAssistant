@@ -2,6 +2,7 @@ import { Button } from '@/components/ui/button'
 
 type HeroProps = { onOpenChat: () => void }
 
+/** 首頁主視覺區塊，含開啟智能小助理的按鈕。 */
 export function Hero({ onOpenChat }: HeroProps) {
   return (
     <section className="bg-primary text-white">

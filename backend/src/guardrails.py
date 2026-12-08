@@ -24,10 +24,12 @@ def mask_card_numbers(text: str) -> str:
     dates = []
 
     def _stash(match: "re.Match[str]") -> str:
+        """把日期暫存起來並換成佔位字元，避免被卡號規則誤判。"""
         dates.append(match.group(0))
         return _PLACEHOLDER
 
     def _mask(match: "re.Match[str]") -> str:
+        """把一段疑似卡號換成 **** **** **** 末四碼。"""
         digits = re.sub(r"\D", "", match.group(0))
         return "**** **** **** " + digits[-4:]
 

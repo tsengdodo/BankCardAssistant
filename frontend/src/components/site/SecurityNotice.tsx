@@ -1,5 +1,6 @@
 import { TriangleAlert } from 'lucide-react'
 
+/** 首頁安全提醒區塊。 */
 export function SecurityNotice() {
   return (
     <aside aria-label="安全提醒" className="bg-muted">

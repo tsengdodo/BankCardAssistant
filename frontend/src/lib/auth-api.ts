@@ -7,6 +7,7 @@ export const LOGGED_OUT: AuthState = { loggedIn: false, nameMasked: null }
 
 type AuthStatusResponse = { logged_in: boolean; name_masked: string | null }
 
+/** 把後端回傳的欄位名稱（snake_case）轉成前端使用的狀態格式。 */
 function toState(data: AuthStatusResponse): AuthState {
   return { loggedIn: data.logged_in, nameMasked: data.name_masked }
 }
@@ -45,6 +46,7 @@ export async function login(input: LoginInput): Promise<AuthState> {
   throw new Error('系統暫時無法登入，請稍後再試。')
 }
 
+/** 登出網銀；連線失敗也不處理，後端閒置逾時會自動登出。 */
 export async function logout(): Promise<void> {
   try {
     await fetch('/api/auth/logout', { method: 'POST' })

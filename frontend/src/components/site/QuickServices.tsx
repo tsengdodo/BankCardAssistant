@@ -7,6 +7,7 @@ const SERVICES: { icon: LucideIcon; title: string; desc: string }[] = [
   { icon: Clock, title: '繳費期限', desc: '查詢繳款日與方式' },
 ]
 
+/** 首頁快速服務區塊。 */
 export function QuickServices() {
   return (
     <section aria-label="快速服務" className="border-b bg-card">

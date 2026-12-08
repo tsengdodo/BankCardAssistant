@@ -39,6 +39,7 @@ const buttonVariants = cva(
   }
 )
 
+/** shadcn/ui 按鈕元件，依 variant / size 套用樣式。 */
 function Button({
   className,
   variant = "default",

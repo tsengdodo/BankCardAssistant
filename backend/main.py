@@ -10,6 +10,7 @@ EXIT_WORDS = {"exit", "quit", "離開", "結束"}
 
 
 def main() -> int:
+    """CLI 進入點：檢查 API key 與資料庫，必要時建立種子資料，然後進入對話迴圈；回傳結束代碼。"""
     load_dotenv()
     if not os.getenv("ANTHROPIC_API_KEY"):
         print("找不到 ANTHROPIC_API_KEY。請複製 .env.example 為 .env 並填入金鑰。")
