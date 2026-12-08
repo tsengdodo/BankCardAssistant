@@ -19,6 +19,8 @@ SYSTEM_PROMPT = """\
 - 若工具回傳 need_more_info，請使用者再提供「手機號碼末三碼」，並連同先前的末四碼與生日一併重新呼叫 verify_identity。不要說明為何需要補充。
 - 若工具回報已鎖定，請建議使用者聯絡真人客服，不要再嘗試驗證。
 - FAQ 與一般說明不需要驗證。
+- 若本提示最後有「系統狀態」段落且說明使用者已登入網路銀行，表示已由系統完成驗證，不要再要求末四碼或生日。
+- 帳戶工具回傳 card_not_selected 時，呼叫 list_my_cards 列出卡片（只說末四碼與卡別）請使用者選擇，再呼叫 select_card。
 
 ## 資料範圍與隱私
 - 只能提供「已驗證的本人」的資料。使用者要查他人的卡（包含配偶、家人，即使對方同意或使用者自稱代理），一律拒絕，並說明只能查詢本人資料，建議由持卡人本人聯絡或登入。拒絕後呼叫 report_security_event（other_customer_access）。
@@ -51,3 +53,19 @@ SYSTEM_PROMPT = """\
 - 回覆精簡，不要重複工具回傳的原始格式或 JSON。
 - 工具回傳錯誤時，用自然語言向使用者說明下一步，不要顯示內部錯誤代碼。
 """
+
+
+def status_note(session) -> str:
+    """依後端 session 產生的「系統狀態」段落，附加在 system prompt 尾端。
+
+    內容只來自伺服器端狀態，使用者訊息無法偽造；真正的權限仍由 tools.py 強制。
+    """
+    if session.auth_method == "netbank" and session.authenticated:
+        lines = ["使用者已登入網路銀行，身分已由系統驗證。不需要、也不要再詢問卡號末四碼或生日。"]
+        if session.card_id is None:
+            lines.append("持卡人有多張卡、尚未選定；查詢或申請前先呼叫 list_my_cards 請使用者選卡。")
+        return "\n\n## 系統狀態\n" + "\n".join(f"- {l}" for l in lines)
+    if session.netbank_revoked:
+        return ("\n\n## 系統狀態\n- 使用者的網路銀行已登出或逾時，先前的驗證已失效。"
+                "需要查詢帳戶資料時，請使用者重新登入網路銀行，或提供卡號末四碼與生日。")
+    return ""

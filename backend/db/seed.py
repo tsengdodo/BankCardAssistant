@@ -5,6 +5,7 @@
 所有人名、卡號末四碼、金額皆為虛構，僅供練習。
 前 4 位持卡人是測試依賴的固定資料；其餘由 generate_extra_data() 以固定亂數種子產生。
 """
+import functools
 import random
 import sys
 from datetime import date, datetime, timedelta
@@ -18,6 +19,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from src.db import database_url  # noqa: E402
+from src.passwords import hash_password  # noqa: E402
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 
@@ -27,6 +29,7 @@ CUSTOMERS = [
     ("林美華", "1992-03-08", "0955888812"),  # 2: 「老婆」，末四碼 8812（測試案例 #3）
     ("陳大文", "1988-07-20", "0922111333"),  # 3: 與 4 末四碼 + 生日相同（撞號情境）
     ("張志強", "1988-07-20", "0933222444"),  # 4: 以手機末三碼區分
+    ("周雅婷", "1995-11-03", "0966777788"),  # 5: 兩張卡，測試網銀登入後選卡
 ]
 
 CARDS = [
@@ -35,6 +38,8 @@ CARDS = [
     (2, "8812", "白金卡", 200000, 5, 22, 3000),
     (3, "5566", "經典卡", 80000, 10, 27, 1500),
     (4, "5566", "經典卡", 60000, 10, 27, 1500),
+    (5, "7788", "白金卡", 150000, 15, 3, 3000),
+    (5, "9900", "經典卡", 50000, 20, 8, 1500),
 ]
 
 STATEMENTS = [
@@ -43,6 +48,8 @@ STATEMENTS = [
     (2, "2026-11-05", "2026-12-04", 58200, 5820, "2026-12-22", "unpaid"),
     (3, "2026-11-10", "2026-12-09", 12000, 1200, "2026-12-27", "unpaid"),
     (4, "2026-11-10", "2026-12-09", 8800, 880, "2026-12-27", "unpaid"),
+    (5, "2026-10-16", "2026-11-15", 31200, 3120, "2026-12-03", "paid"),
+    (6, "2026-10-21", "2026-11-20", 4650, 465, "2026-12-08", "unpaid"),
 ]
 
 TRANSACTIONS = [
@@ -56,7 +63,21 @@ TRANSACTIONS = [
     (2, "SOGO 百貨", "購物", 12800, "2026-12-01 14:00:00"),
     (3, "中油加油站", "交通", 1200, "2026-11-30 18:00:00"),
     (4, "家樂福", "購物", 3200, "2026-11-30 11:00:00"),
+    (5, "長榮航空", "交通", 28600, "2026-11-12 10:20:00"),
+    (5, "星巴克", "餐飲", 2600, "2026-11-18 09:05:00"),
+    (6, "全聯福利中心", "購物", 1850, "2026-11-19 18:40:00"),
+    (6, "Spotify", "訂閱", 149, "2026-12-01 00:05:00"),
 ]
+
+# 網銀帳號（固定持卡人）：(customer_id, national_id, username)，密碼皆為 SEED_PASSWORD
+NETBANK_ACCOUNTS = [
+    (1, "A123456789", "wang1234"),
+    (2, "B223456782", "lin8812"),
+    (3, "C123456781", "chen5566"),
+    (4, "D123456782", "chang5566"),
+    (5, "E223456785", "chou7788"),
+]
+SEED_PASSWORD = "Test@1234"   # 虛構測試用密碼，所有種子帳號共用
 
 FAQ_CATEGORIES = ["年費", "紅利點數", "繳款"]
 
@@ -213,6 +234,61 @@ def generate_extra_data(first_customer_id: int, first_card_id: int):
     return customers, cards, statements, transactions
 
 
+# ===== 身分證字號（虛構，但符合檢查碼規則）=====
+_ID_LETTER_CODES = {
+    "A": 10, "B": 11, "C": 12, "D": 13, "E": 14, "F": 15, "G": 16, "H": 17, "I": 34,
+    "J": 18, "K": 19, "L": 20, "M": 21, "N": 22, "O": 35, "P": 23, "Q": 24, "R": 25,
+    "S": 26, "T": 27, "U": 28, "V": 29, "W": 32, "X": 30, "Y": 31, "Z": 33,
+}
+
+
+def _id_checksum_total(letter: str, digits: str) -> int:
+    code = _ID_LETTER_CODES[letter]
+    weights = [8, 7, 6, 5, 4, 3, 2, 1, 1]
+    return code // 10 + (code % 10) * 9 + sum(int(d) * w for d, w in zip(digits, weights))
+
+
+def is_valid_national_id(national_id: str) -> bool:
+    if len(national_id) != 10 or national_id[0] not in _ID_LETTER_CODES:
+        return False
+    if national_id[1] not in "12" or not national_id[1:].isdigit():
+        return False
+    return _id_checksum_total(national_id[0], national_id[1:]) % 10 == 0
+
+
+def make_national_id(letter: str, first_eight: str) -> str:
+    """first_eight 為性別碼加 7 碼流水號，自動補上檢查碼。"""
+    for check in "0123456789":
+        candidate = letter + first_eight + check
+        if is_valid_national_id(candidate):
+            return candidate
+    raise ValueError("無法產生檢查碼")
+
+
+def generate_netbank_accounts(first_customer_id: int, count: int):
+    """額外持卡人的網銀帳號：username 為 user + 三位數客戶編號。"""
+    rng = random.Random(RANDOM_SEED + 1)
+    used = {a[1] for a in NETBANK_ACCOUNTS}
+    accounts = []
+    for i in range(count):
+        customer_id = first_customer_id + i
+        while True:
+            letter = rng.choice("ABCDEFGHJKLMNPQRSTUVXYWZIO")
+            national_id = make_national_id(
+                letter, rng.choice("12") + "".join(str(rng.randint(0, 9)) for _ in range(7)))
+            if national_id not in used:
+                used.add(national_id)
+                break
+        accounts.append((customer_id, national_id, f"user{customer_id:03d}"))
+    return accounts
+
+
+@functools.lru_cache(maxsize=1)
+def _seed_password_hash() -> str:
+    """同一個程序只算一次（PBKDF2 刻意很慢，測試每次重建資料庫都算會拖慢很多）。"""
+    return hash_password(SEED_PASSWORD)
+
+
 def _insert(cur, customers, cards, statements, transactions) -> None:
     cur.executemany("INSERT INTO customers (name, birthday, phone) VALUES (%s, %s, %s)", customers)
     cur.executemany(
@@ -241,6 +317,14 @@ def build(url: Optional[str] = None) -> None:
             cur.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
             _insert(cur, CUSTOMERS, CARDS, STATEMENTS, TRANSACTIONS)
             _insert(cur, *generate_extra_data(len(CUSTOMERS) + 1, len(CARDS) + 1))
+            accounts = NETBANK_ACCOUNTS + generate_netbank_accounts(
+                len(CUSTOMERS) + 1, EXTRA_CUSTOMER_COUNT)
+            password_hash = _seed_password_hash()
+            cur.executemany(
+                "INSERT INTO netbank_accounts (customer_id, national_id, username, password_hash) "
+                "VALUES (%s, %s, %s, %s)",
+                [(cid, nid, user, password_hash) for cid, nid, user in accounts],
+            )
             cur.executemany(
                 "INSERT INTO faq_categories (name) VALUES (%s)", [(n,) for n in FAQ_CATEGORIES]
             )

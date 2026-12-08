@@ -9,7 +9,7 @@
 - 需求：[requirement001.md](requirement001.md)
 
 ## 核心設計
-安全限制由**程式碼強制**，不只靠 system prompt：身分驗證旗標、帳戶工具不接受卡號參數、輸出卡號遮罩、調額 50% 上限、送出前兩步驟確認。
+安全限制由**程式碼強制**，不只靠 system prompt：身分驗證旗標（末四碼 + 生日，或網頁版的網銀登入）、帳戶工具不接受卡號參數、只能選本人的卡、輸出卡號遮罩、調額 50% 上限、送出前兩步驟確認。
 
 ## 專案結構
 | 資料夾 | 內容 |
@@ -26,7 +26,7 @@ cp .env.example .env        # 填入 ANTHROPIC_API_KEY（資料庫連線字串�
 docker compose up -d        # 啟動本機 PostgreSQL（需要 Docker Desktop）
 cd backend
 pip install -r requirements.txt
-python db/seed.py           # 清空並重建資料庫（虛構種子資料：4 位固定測試持卡人 + 30 位產生的持卡人）
+python db/seed.py           # 清空並重建資料庫（虛構種子資料：5 位固定測試持卡人 + 30 位產生的持卡人）
 python main.py
 ```
 
@@ -39,7 +39,19 @@ cd backend && ../.venv/bin/python -m uvicorn api:app --port 8000
 # 終端機 2：前端（http://127.0.0.1:5173，/api 會代理到 8000 埠）
 cd frontend && npm install && npm run dev
 ```
-對話框透過 `frontend/src/lib/chat-api.ts` 呼叫 `POST /api/chat`。閒置 2 分鐘會提醒，再 2 分鐘無操作就結束對話並清除驗證狀態。
+對話框透過 `frontend/src/lib/chat-api.ts` 呼叫 `POST /api/chat`。
+
+**網銀登入**：Header 的「登入網路銀行」登入後，打開對話框就不需要再驗證身分。登入狀態存在 HttpOnly cookie，閒置 15 分鐘自動登出，登出後對話立即失去查詢權限。測試帳號（虛構，密碼皆為 `Test@1234`）：
+
+| 持卡人 | 身分證字號 | 使用者代號 | 備註 |
+|---|---|---|---|
+| 王小明 | A123456789 | wang1234 | 一張卡（末四碼 1234） |
+| 林美華 | B223456782 | lin8812 | 一張卡（末四碼 8812） |
+| 周雅婷 | E223456785 | chou7788 | 兩張卡（7788、9900），會先請你選卡 |
+
+正式環境走 https 時，請在 `.env` 設 `COOKIE_SECURE=true`。
+
+對話框閒置 2 分鐘會提醒，再 2 分鐘無操作就結束對話並清除驗證狀態。
 
 ## 測試
 ```bash

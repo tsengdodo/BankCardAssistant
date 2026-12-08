@@ -98,6 +98,82 @@ def get_available_credit(conn, card_id: int) -> Optional[dict]:
     }
 
 
+def get_customer_cards(conn, customer_id: int) -> List[Row]:
+    return conn.execute(
+        "SELECT card_id, card_last4, product_name FROM cards "
+        "WHERE customer_id = %s AND status = 'active' ORDER BY card_id",
+        (customer_id,),
+    ).fetchall()
+
+
+# ===== 網路銀行登入 =====
+NETBANK_IDLE_MINUTES = 15
+MAX_LOGIN_FAILURES = 5
+
+
+def find_netbank_account(conn, national_id: str, username: str) -> Optional[Row]:
+    return conn.execute(
+        "SELECT a.*, c.name FROM netbank_accounts a "
+        "JOIN customers c ON c.customer_id = a.customer_id "
+        "WHERE a.national_id = %s AND a.username = %s",
+        (national_id, username),
+    ).fetchone()
+
+
+def record_login_failure(conn, account_id: int) -> bool:
+    """失敗次數 +1，達上限時鎖定。回傳是否已鎖定。"""
+    row = conn.execute(
+        "UPDATE netbank_accounts SET failed_attempts = failed_attempts + 1, "
+        "locked_at = CASE WHEN failed_attempts + 1 >= %s THEN now() ELSE locked_at END "
+        "WHERE account_id = %s RETURNING locked_at",
+        (MAX_LOGIN_FAILURES, account_id),
+    ).fetchone()
+    return row is not None and row[0] is not None
+
+
+def record_login_success(conn, account_id: int) -> None:
+    conn.execute(
+        "UPDATE netbank_accounts SET failed_attempts = 0, last_login_at = now() "
+        "WHERE account_id = %s",
+        (account_id,),
+    )
+
+
+def log_login_attempt(conn, account_id: Optional[int], input_username: str, result: str) -> None:
+    conn.execute(
+        "INSERT INTO login_attempts (account_id, input_username, result) VALUES (%s, %s, %s)",
+        (account_id, input_username, result),
+    )
+
+
+def create_netbank_session(conn, account_id: int, token_hash: str) -> int:
+    return conn.execute(
+        "INSERT INTO netbank_sessions (account_id, token_hash, expires_at) "
+        "VALUES (%s, %s, now() + make_interval(mins => %s)) RETURNING netbank_session_id",
+        (account_id, token_hash, NETBANK_IDLE_MINUTES),
+    ).fetchone()[0]
+
+
+def touch_netbank_session(conn, token_hash: str) -> Optional[Row]:
+    """有效（未登出、未逾時）就延長閒置期限並回傳登入者；否則回傳 None。"""
+    return conn.execute(
+        "UPDATE netbank_sessions s SET expires_at = now() + make_interval(mins => %s) "
+        "FROM netbank_accounts a JOIN customers c ON c.customer_id = a.customer_id "
+        "WHERE s.token_hash = %s AND s.revoked_at IS NULL AND s.expires_at > now() "
+        "AND a.account_id = s.account_id AND a.locked_at IS NULL "
+        "RETURNING s.netbank_session_id, a.customer_id, c.name",
+        (NETBANK_IDLE_MINUTES, token_hash),
+    ).fetchone()
+
+
+def revoke_netbank_session(conn, token_hash: str) -> None:
+    conn.execute(
+        "UPDATE netbank_sessions SET revoked_at = now() "
+        "WHERE token_hash = %s AND revoked_at IS NULL",
+        (token_hash,),
+    )
+
+
 # ===== 調額申請 =====
 def create_limit_request(conn, card_id, session_id, original_limit, requested_limit,
                          max_allowed, reason, status) -> int:
@@ -141,9 +217,10 @@ def create_chat_session(conn) -> int:
 
 def sync_chat_session(conn, session: Session) -> None:
     conn.execute(
-        "UPDATE chat_sessions SET customer_id = %s, auth_status = %s, failed_attempts = %s "
-        "WHERE session_id = %s",
-        (session.customer_id, session.auth_status, session.failed_attempts, session.session_id),
+        "UPDATE chat_sessions SET customer_id = %s, auth_status = %s, failed_attempts = %s, "
+        "auth_method = %s, netbank_session_id = %s WHERE session_id = %s",
+        (session.customer_id, session.auth_status, session.failed_attempts,
+         session.auth_method, session.netbank_session_id, session.session_id),
     )
 
 

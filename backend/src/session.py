@@ -19,6 +19,9 @@ class Session:
     pending_request_id: Optional[int] = None
     user_turn: int = 0                      # 每收到一則使用者訊息 +1
     pending_created_at_turn: Optional[int] = None
+    auth_method: Optional[str] = None       # card_verification / netbank
+    netbank_session_id: Optional[int] = None
+    netbank_revoked: bool = False           # 網銀登出或逾時造成授權失效（給 prompt 提示用）
 
     @property
     def auth_status(self) -> str:
