@@ -34,4 +34,5 @@ flowchart TD
 - **輸出前遮罩**：回覆與寫入對話紀錄前，都先經 `guardrails.py` 遮罩卡號。
 - **兩個入口**：CLI（`main.py`）與網頁（前端對話框 → `api.py`）共用同一個 `ChatAgent`，安全限制不因入口而異。
 - **網頁 session**：`session_id` 由伺服器發放，驗證狀態只存在後端記憶體；同一段對話一次只處理一則訊息。前端重新整理即為新對話。
+- **資料庫**：PostgreSQL（本機以 `docker compose up -d` 啟動），連線字串來自 `DATABASE_URL`。CLI 與 API 啟動時若資料表不存在，會自動執行 `seed.py` 建立種子資料；連不上資料庫時 CLI 會提示啟動 Docker。每段對話使用一條 autocommit 連線，對話結束時關閉。
 - **閒置清除**：前端 2 分鐘提醒、再 2 分鐘結束並呼叫 `DELETE /api/chat/{session_id}`；後端另有 5 分鐘閒置上限與 200 段對話上限當保險。
