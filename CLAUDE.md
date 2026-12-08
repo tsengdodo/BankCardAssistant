@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案概述
 
-銀行信用卡客服 chatbot：Python 3.9 + Anthropic SDK，CLI 介面，PostgreSQL 儲存（本機用 Docker）。需求原文見 `requirement001.md`，其 7 個測試情境是驗收標準。設計文件（Mermaid）在 `docs/`：`system-flow.md`、`user-flow.md`、`er-model.md`。
+銀行信用卡客服 chatbot：Python 3.9 + Anthropic SDK，CLI 介面，PostgreSQL 儲存（本機用 Docker）。需求原文見 `requirement001.md`，其 7 個測試情境是驗收標準。設計文件（Mermaid）在 `docs/`：`system-flow.md`、`user-flow.md`、`er-model.md`；測試案例與每次執行結果記錄在 `docs/test-cases.md`。
 
 專案分為 `backend/`（Python：`main.py`、`src/`、`db/`、`tests/`）與 `frontend/`（React + Vite + TypeScript + Tailwind + shadcn/ui 的銀行首頁與智能小助理對話框）。`prototype/` 是前端的單檔 HTML 設計稿。下文的後端路徑（`src/`、`db/`、`tests/`、`pytest`）都相對於 `backend/`。前端對話框經 `frontend/src/lib/chat-api.ts`（對話唯一出口）、網銀登入經 `frontend/src/lib/auth-api.ts` 呼叫 `backend/api.py` 的 FastAPI。
 
@@ -37,6 +37,7 @@ pytest -m live                           # 真實 API 的 7 個情境（9 個測
 ## Commit 前的固定動作
 - 使用者要求 commit 時，先列出檔案與 commit 訊息草稿，等使用者確認或修改後才執行。
 - 草稿同時要**評估 `docs/` 是否需要更新**（`system-flow.md`、`user-flow.md`、`er-model.md`）：只要程式碼改了流程、入口、工具、資料表或限制，就要先更新文件，避免規格與程式碼落差。評估結果（要改什麼，或「無需更新」及理由）一併寫在草稿裡。
+- 新增、修改或刪除測試時，同步更新 `docs/test-cases.md` 對應分類的表格；有執行測試就在「執行紀錄」加一列（live 測試沒跑要標 ⏸）。
 
 ## 架構
 
