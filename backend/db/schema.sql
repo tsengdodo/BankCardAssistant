@@ -46,12 +46,46 @@ CREATE TABLE IF NOT EXISTS transactions (
 );
 CREATE INDEX IF NOT EXISTS idx_txn_card_time ON transactions(card_id, txn_time DESC);
 
+-- ===== 網路銀行登入 =====
+-- 密碼與 session token 只存雜湊；失敗 5 次鎖定（locked_at 非 NULL）
+CREATE TABLE IF NOT EXISTS netbank_accounts (
+    account_id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    customer_id     INTEGER NOT NULL UNIQUE REFERENCES customers(customer_id),
+    national_id     TEXT NOT NULL UNIQUE CHECK (national_id ~ '^[A-Z][12][0-9]{8}$'),
+    username        TEXT NOT NULL UNIQUE,
+    password_hash   TEXT NOT NULL,             -- pbkdf2_sha256$迭代次數$salt$hash
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_at       TIMESTAMPTZ,
+    last_login_at   TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS netbank_sessions (
+    netbank_session_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id         INTEGER NOT NULL REFERENCES netbank_accounts(account_id),
+    token_hash         TEXT NOT NULL UNIQUE,   -- cookie token 的 SHA-256
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at         TIMESTAMPTZ NOT NULL,   -- 閒置到期時間，每次有效請求往後延
+    revoked_at         TIMESTAMPTZ             -- 登出時寫入
+);
+
+-- 不存密碼；找不到帳號時 account_id 為 NULL
+CREATE TABLE IF NOT EXISTS login_attempts (
+    attempt_id     INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id     INTEGER REFERENCES netbank_accounts(account_id),
+    input_username TEXT,
+    result         TEXT NOT NULL CHECK (result IN ('success', 'failed', 'locked')),
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- ===== 對話紀錄 =====
 CREATE TABLE IF NOT EXISTS chat_sessions (
     session_id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     customer_id     INTEGER REFERENCES customers(customer_id),  -- 驗證成功前為 NULL
     auth_status     TEXT NOT NULL DEFAULT 'unauthenticated',    -- unauthenticated / need_more_info / authenticated / locked
     failed_attempts INTEGER NOT NULL DEFAULT 0,
+    auth_method     TEXT CHECK (auth_method IN ('card_verification', 'netbank')),  -- 未驗證為 NULL
+    netbank_session_id INTEGER REFERENCES netbank_sessions(netbank_session_id),  -- 網銀登入承接時才有值
     started_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     ended_at        TIMESTAMPTZ
 );

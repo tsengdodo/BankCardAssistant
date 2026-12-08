@@ -28,6 +28,6 @@ export async function sendChatMessage(text: string): Promise<string> {
   const data = (await res.json()) as ChatResponse
   sessionId = data.session_id
   return data.session_reset
-    ? `（對話已逾時，已為您重新開始，需要重新驗證身分。）\n${data.reply}`
+    ? `（先前的對話已結束，已為您開始新的對話。）\n${data.reply}`
     : data.reply
 }

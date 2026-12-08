@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { House, Menu, X } from 'lucide-react'
+import { House, LogOut, Menu, UserRound, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import type { AuthState } from '@/lib/auth-api'
 
 const NAV = [
   { label: '首頁', href: '#', current: true },
@@ -11,7 +12,13 @@ const NAV = [
   { label: '優惠活動', href: '#' },
 ]
 
-export function SiteHeader() {
+type SiteHeaderProps = {
+  auth: AuthState
+  onLoginClick: () => void
+  onLogoutClick: () => void
+}
+
+export function SiteHeader({ auth, onLoginClick, onLogoutClick }: SiteHeaderProps) {
   const [menuState, setMenuOpen] = useState(false)
   const menuBtn = useRef<HTMLButtonElement>(null)
   const isDesktop = useMediaQuery('(min-width: 861px)')
@@ -77,9 +84,22 @@ export function SiteHeader() {
         </nav>
 
         <div className="flex items-center gap-3 max-[860px]:ml-auto">
-          <Button className="h-11 rounded-md px-5 text-[15px] font-semibold" render={<a href="#" />} nativeButton={false}>
-            登入網路銀行
-          </Button>
+          {auth.loggedIn ? (
+            <>
+              <span className="flex items-center gap-1.5 text-[15px] font-medium text-primary">
+                <UserRound className="size-4" aria-hidden="true" />
+                {auth.nameMasked} 您好
+              </span>
+              <Button variant="outline" className="h-11 gap-1.5 rounded-md px-4 text-[15px] font-semibold" onClick={onLogoutClick}>
+                <LogOut className="size-4" aria-hidden="true" />
+                登出
+              </Button>
+            </>
+          ) : (
+            <Button className="h-11 rounded-md px-5 text-[15px] font-semibold" onClick={onLoginClick}>
+              登入網路銀行
+            </Button>
+          )}
           <Button
             ref={menuBtn}
             variant="outline"

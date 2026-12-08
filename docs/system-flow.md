@@ -1,18 +1,31 @@
 # 系統流程圖
 
-銀行信用卡客服 chatbot 的後端處理流程。安全限制（驗證、範圍、50% 上限）由程式碼守門，不只靠 system prompt。
+銀行信用卡客服 chatbot 的後端處理流程。安全限制（驗證、範圍、50% 上限、只能用本人的卡）由程式碼守門，不只靠 system prompt。
 
 ```mermaid
 flowchart TD
     U["使用者"] -- "CLI" --> M["main.py 對話迴圈"]
     U -- "網頁對話框" --> W["frontend 對話框<br/>chat-api.ts"]
-    W -- "POST /api/chat" --> API["api.py<br/>依 session_id 取得或建立 ChatAgent"]
+    U -- "Header 登入 / 登出" --> FA["frontend<br/>auth-api.ts"]
+    FA -- "POST /api/auth/login<br/>POST /api/auth/logout<br/>GET /api/auth/me" --> AUTH["api.py 登入 API<br/>核對密碼雜湊、失敗 5 次鎖定"]
+    AUTH --> NA[("netbank_accounts<br/>login_attempts")]
+    AUTH --> NS[("netbank_sessions<br/>只存 token 的 SHA-256")]
+    AUTH -. "Set-Cookie nb_session<br/>HttpOnly、SameSite=Strict" .-> FA
+    W -- "POST /api/chat<br/>（瀏覽器自動帶 cookie）" --> API["api.py<br/>依 session_id 取得或建立 ChatAgent"]
+    API --> CKS{"每則訊息檢查 cookie<br/>網銀 session 有效?"}
+    CKS -. "查詢並延長 expires_at" .-> NS
+    CKS -- "有效，同一人或尚未驗證" --> SY1["同步 session：<br/>已驗證、auth_method = netbank"]
+    CKS -- "有效，但與目前授權的持卡人不同" --> RST["開新對話<br/>回 session_reset"]
+    CKS -- "登出或逾時" --> SY2["撤銷網銀帶來的授權<br/>取消待確認調額單"]
+    CKS -- "沒有 cookie 且未曾承接網銀" --> A
+    SY1 --> A
+    SY2 --> A
+    RST --> A
     M --> A["agent.py 組裝 messages"]
-    API --> A
-    A --> C["Claude API<br/>system prompt + tools"]
+    A --> C["Claude API<br/>system prompt + 系統狀態 + tools"]
     C --> D{"stop_reason"}
     D -- "tool_use" --> T["tools.py 執行工具"]
-    T --> G{"程式碼守門<br/>已驗證? 範圍限制? 50% 上限?"}
+    T --> G{"程式碼守門<br/>已驗證? 已選卡且為本人的卡?<br/>範圍限制? 50% 上限?"}
     G -- "不通過" --> E["回傳錯誤或拒絕結果"]
     G -- "通過" --> DB[("PostgreSQL<br/>customers / cards / statements<br/>transactions / FAQ")]
     DB --> R["工具結果"]
@@ -30,9 +43,20 @@ flowchart TD
 
 ## 說明
 - **tool-use 迴圈**：Claude 回傳 `tool_use` 時，由 `tools.py` 執行並把結果回填，直到 `end_turn` 才輸出給使用者。
-- **程式碼守門**：帳戶工具不接受卡號參數，只讀 session 內已驗證的卡；未驗證一律回錯誤。
+- **程式碼守門**：帳戶工具不接受卡號參數，只讀 session 內已驗證（或已選定）的卡；未驗證一律回錯誤。
 - **輸出前遮罩**：回覆與寫入對話紀錄前，都先經 `guardrails.py` 遮罩卡號。
-- **兩個入口**：CLI（`main.py`）與網頁（前端對話框 → `api.py`）共用同一個 `ChatAgent`，安全限制不因入口而異。
+- **兩個入口**：CLI（`main.py`）與網頁（前端對話框 → `api.py`）共用同一個 `ChatAgent`，安全限制不因入口而異。網銀登入只有網頁版有；CLI 仍以末四碼 + 生日驗證。
 - **網頁 session**：`session_id` 由伺服器發放，驗證狀態只存在後端記憶體；同一段對話一次只處理一則訊息。前端重新整理即為新對話。
 - **資料庫**：PostgreSQL（本機以 `docker compose up -d` 啟動），連線字串來自 `DATABASE_URL`。CLI 與 API 啟動時若資料表不存在，會自動執行 `seed.py` 建立種子資料；連不上資料庫時 CLI 會提示啟動 Docker。每段對話使用一條 autocommit 連線，對話結束時關閉。
-- **閒置清除**：前端 2 分鐘提醒、再 2 分鐘結束並呼叫 `DELETE /api/chat/{session_id}`；後端另有 5 分鐘閒置上限與 200 段對話上限當保險。
+- **閒置清除**：前端 2 分鐘提醒、再 2 分鐘結束並呼叫 `DELETE /api/chat/{session_id}`；後端另有 5 分鐘閒置上限與 200 段對話上限當保險。對話結束不會登出網銀。
+- **網銀登入 API**：前端 `auth-api.ts` 呼叫 `api.py` 的三個端點（對話仍只經 `chat-api.ts`）：
+  - `POST /api/auth/login`：欄位為身分證字號、使用者代號、密碼。成功時發 `nb_session` cookie（HttpOnly、SameSite=Strict），回傳遮罩姓名（如「王*明」），失敗次數歸零。失敗一律回「身分證字號、使用者代號或密碼錯誤」，不透露哪一欄錯。身分證字號 + 使用者代號都對上同一帳號、但密碼錯誤時才計入失敗次數，連續 5 次鎖定，之後即使密碼正確也回「帳號已鎖定」；查無帳號時仍做一次同成本的密碼雜湊，避免從回應時間判斷帳號是否存在。每次嘗試寫入 `login_attempts`（不存密碼）。
+  - `POST /api/auth/logout`：在 `netbank_sessions` 寫入 `revoked_at` 並清除 cookie。
+  - `GET /api/auth/me`：回傳是否登入與遮罩姓名，並延長閒置期限。
+- **網銀 session**：cookie 內是隨機 token，資料庫只存其 SHA-256；密碼以 PBKDF2-SHA256 加鹽雜湊（60 萬次迭代）儲存，不存明碼。閒置 15 分鐘到期，由後端以 `expires_at` 判斷，每次有效請求往後延（滑動延長）。
+- **對話承接登入狀態**：`/api/chat` 每則訊息都重新檢查 cookie，不是只在對話開始時檢查一次，並把結果同步到對話 session：
+  - 已登入：這段對話直接視為驗證通過（`auth_method = netbank`），`verify_identity` 回 `already_verified`，不再詢問末四碼與生日。即使這段對話先前因末四碼驗證失敗 3 次而鎖定，網銀登入也會取代該狀態。
+  - 網銀登出或逾時：下一則訊息起帳戶工具立即失效，待確認的調額單一併取消；使用者需重新登入或改用末四碼 + 生日驗證。
+  - 換成另一位持卡人登入，或已用末四碼驗證成某人後登入的是另一人：後端開一段新對話並回 `session_reset`，不沿用上一位的授權。
+- **系統狀態**：後端依 session 在 system prompt 尾端附加「系統狀態」一段，由伺服器產生，使用者無法偽造；它只讓模型知道目前狀態，真正的權限仍由工具層程式碼強制。
+- **多張卡選卡**：網銀登入者只有一張有效卡時自動選定；多張卡時，查帳單 / 額度 / 交易 / 調額的工具回 `card_not_selected`，模型需先呼叫 `list_my_cards`（列出登入者本人的卡：末四碼、卡別）讓使用者選，再呼叫 `select_card(last4)`。`select_card` 只能選登入者本人的卡（程式碼強制）；換卡會取消待確認的調額單。用末四碼 + 生日驗證的對話只能使用當初驗證的那張卡。

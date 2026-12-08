@@ -3,11 +3,20 @@ import { MessageCircleMore, Sparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import type { AuthState } from '@/lib/auth-api'
 import { endChatSession, sendChatMessage } from '@/lib/chat-api'
 
-type Message = { id: number; role: 'bot' | 'me'; text: string }
+// greeting：開場招呼語，對話開始前依登入狀態即時顯示，送出第一則訊息時固定下來
+type Message = { id: number; role: 'bot' | 'me'; text: string; greeting?: boolean }
 
-const GREETING = '您好，我是智能小助理。可以協助查詢額度、帳單、申請調額或掛失。請問需要什麼？'
+const GREETING_GUEST =
+  '您好，我是智能小助理。可以協助查詢額度、帳單、申請調額或掛失。查詢帳戶資料前需要確認身分：您可以先登入網路銀行，或在對話中提供卡號末四碼與生日。請問需要什麼？'
+const greetingFor = (auth: AuthState) =>
+  auth.loggedIn
+    ? `${auth.nameMasked ?? ''} 您好，您已登入網路銀行，可以直接查詢額度、帳單或申請調額。請問需要什麼？`
+    : GREETING_GUEST
+const LOGIN_NOTICE = '您已登入網路銀行，接下來可以直接查詢帳戶資料。'
+const LOGOUT_NOTICE = '您已登出網路銀行。如需查詢帳戶資料，請重新登入，或提供卡號末四碼與生日驗證身分。'
 const QUICK_REPLIES = ['查詢可用額度', '申請提高額度', '信用卡掛失']
 
 // 閒置處理：2 分鐘沒有操作先提醒，再過 2 分鐘仍沒有操作就結束對話
@@ -18,10 +27,13 @@ const IDLE_END_TEXT = '因為已有一段時間沒有操作，為了保護您的
 
 type Status = 'active' | 'warned' | 'ended'
 
-type ChatWidgetProps = { open: boolean; onOpenChange: (open: boolean) => void }
+// 登入／登出提醒的 id 用負數遞減，不會和 nextId 產生的正數 id 撞號
+let nextNoticeId = -1
 
-export function ChatWidget({ open, onOpenChange }: ChatWidgetProps) {
-  const [messages, setMessages] = useState<Message[]>([{ id: 0, role: 'bot', text: GREETING }])
+type ChatWidgetProps = { open: boolean; onOpenChange: (open: boolean) => void; auth: AuthState }
+
+export function ChatWidget({ open, onOpenChange, auth }: ChatWidgetProps) {
+  const [messages, setMessages] = useState<Message[]>([{ id: 0, role: 'bot', text: '', greeting: true }])
   const [showChips, setShowChips] = useState(true)
   const [draft, setDraft] = useState('')
   const [waiting, setWaiting] = useState(false)
@@ -55,6 +67,15 @@ export function ChatWidget({ open, onOpenChange }: ChatWidgetProps) {
     setMessages((m) => [...m, { id: nextId.current++, role: 'bot', text }])
   }, [])
 
+  // 對話進行中登入或登出：補一則提醒（在渲染期間比對前一次的狀態，避免 effect 內 setState）
+  const [prevLoggedIn, setPrevLoggedIn] = useState(auth.loggedIn)
+  if (prevLoggedIn !== auth.loggedIn) {
+    setPrevLoggedIn(auth.loggedIn)
+    if (started && status !== 'ended') {
+      setMessages((m) => [...m, { id: nextNoticeId--, role: 'bot', text: auth.loggedIn ? LOGIN_NOTICE : LOGOUT_NOTICE }])
+    }
+  }
+
   // 閒置計時：對話框開著、或已經開始對話時才計時；等待回覆期間暫停
   const armed = (open || started) && status !== 'ended' && !waiting
   useEffect(() => {
@@ -76,7 +97,7 @@ export function ChatWidget({ open, onOpenChange }: ChatWidgetProps) {
   }, [armed, status, activityTick, addBotMessage])
 
   function restart() {
-    setMessages([{ id: nextId.current++, role: 'bot', text: GREETING }])
+    setMessages([{ id: nextId.current++, role: 'bot', text: '', greeting: true }])
     setShowChips(true)
     setStarted(false)
     setStatus('active')
@@ -139,7 +160,11 @@ export function ChatWidget({ open, onOpenChange }: ChatWidgetProps) {
     markActive()
     setStarted(true)
     setShowChips(false)
-    setMessages((m) => [...m, { id: nextId.current++, role: 'me', text: content }])
+    const greeting = greetingFor(auth)
+    setMessages((m) => [
+      ...m.map((x) => (x.greeting ? { ...x, text: greeting, greeting: false } : x)),
+      { id: nextId.current++, role: 'me', text: content },
+    ])
     setWaiting(true)
     try {
       const reply = await sendChatMessage(content)
@@ -231,7 +256,7 @@ export function ChatWidget({ open, onOpenChange }: ChatWidgetProps) {
                     : 'self-end rounded-br-sm bg-brand text-white')
                 }
               >
-                {m.text}
+                {m.greeting ? greetingFor(auth) : m.text}
               </div>
             ))}
             {showChips && status !== 'ended' && (

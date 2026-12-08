@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from src import db
 from src.guardrails import mask_card_numbers
-from src.prompts import SYSTEM_PROMPT
+from src.prompts import SYSTEM_PROMPT, status_note
 from src.session import Session
 from src.tools import TOOL_SCHEMAS, ToolExecutor
 
@@ -59,7 +59,7 @@ class ChatAgent:
             response = self.client.messages.create(
                 model=self.model,
                 max_tokens=MAX_TOKENS,
-                system=SYSTEM_PROMPT,
+                system=SYSTEM_PROMPT + status_note(self.session),
                 tools=TOOL_SCHEMAS,
                 messages=self.messages,
             )
@@ -92,6 +92,16 @@ class ChatAgent:
             db.log_tool_call(self.conn, message_id, rec["name"], rec["input"], rec["output"],
                              success="error" not in rec["output"])
         return reply
+
+    def sync_netbank_login(self, login: Optional[Dict[str, Any]]) -> None:
+        """依網銀登入狀態同步權限（api.py 每則訊息前呼叫）。
+
+        login 為 None 表示目前未登入（含已登出、逾時）；否則需有 customer_id、netbank_session_id。
+        """
+        if login is None:
+            self.tools.revoke_netbank_login()
+        else:
+            self.tools.apply_netbank_login(login["customer_id"], login["netbank_session_id"])
 
     def close(self) -> None:
         db.end_chat_session(self.conn, self.session.session_id)

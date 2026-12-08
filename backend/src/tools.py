@@ -2,6 +2,7 @@
 
 安全限制在這裡由程式碼強制，不依賴 system prompt：
 - 帳戶工具一律不接受卡號參數，只讀 Session 內已驗證的卡
+- 網銀登入者有多張卡時，只能用 select_card 從本人的卡裡選
 - 未驗證 / 已鎖定時，帳戶工具直接回錯誤，不含任何帳戶資料
 - 調額上限 50%、送出前確認，都在 request / confirm 工具內檢查
 """
@@ -34,6 +35,23 @@ TOOL_SCHEMAS = [
                 },
             },
             "required": ["last4", "birthday"],
+        },
+    },
+    {
+        "name": "list_my_cards",
+        "description": (
+            "列出已驗證持卡人可查詢的卡片（末四碼、卡別、是否為目前選定的卡）。"
+            "帳戶工具回傳 card_not_selected 時，先呼叫此工具讓使用者選卡。"
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "select_card",
+        "description": "依使用者指定的末四碼，從 list_my_cards 的結果中選定要查詢的卡片。",
+        "input_schema": {
+            "type": "object",
+            "properties": {"last4": {"type": "string", "description": "要查詢的卡片末四碼"}},
+            "required": ["last4"],
         },
     },
     {
@@ -124,12 +142,21 @@ def _not_authenticated(session: Session) -> Dict[str, Any]:
     }
 
 
+def _card_not_selected() -> Dict[str, Any]:
+    return {
+        "error": "card_not_selected",
+        "message": "持卡人有多張卡，尚未選定要查詢的卡。請先呼叫 list_my_cards 讓使用者選擇。",
+    }
+
+
 class ToolExecutor:
     def __init__(self, conn, session: Session):
         self.conn = conn
         self.session = session
         self._handlers: Dict[str, Callable[..., Dict[str, Any]]] = {
             "verify_identity": self.verify_identity,
+            "list_my_cards": self.list_my_cards,
+            "select_card": self.select_card,
             "get_statement": self.get_statement,
             "get_available_credit": self.get_available_credit,
             "get_recent_transactions": self.get_recent_transactions,
@@ -186,6 +213,8 @@ class ToolExecutor:
             return self._fail_verification(last4)
 
         s.authenticated = True
+        s.auth_method = "card_verification"
+        s.netbank_revoked = False
         s.customer_id = chosen["customer_id"]
         s.card_id = chosen["card_id"]
         db.log_auth_attempt(self.conn, s.session_id, last4, "verified")
@@ -220,10 +249,97 @@ class ToolExecutor:
         except ValueError:
             return False
 
-    # ===== 帳戶查詢 =====
-    def get_statement(self):
+    # ===== 網銀登入承接（由 api.py 每則訊息依 cookie 呼叫，不是給模型的工具）=====
+    def apply_netbank_login(self, customer_id: int, netbank_session_id: int) -> None:
+        """登入者已由網銀驗證：直接視為通過；只有一張有效卡時自動選定。"""
+        s = self.session
+        if s.auth_method == "netbank" and s.customer_id == customer_id:
+            s.netbank_session_id = netbank_session_id
+            return
+        cards = db.get_customer_cards(self.conn, customer_id)
+        keep_card = s.customer_id == customer_id and any(c["card_id"] == s.card_id for c in cards)
+        s.authenticated = True
+        s.locked = False   # 網銀登入是更強的驗證，取代本段對話先前的末四碼驗證狀態
+        s.auth_method = "netbank"
+        s.customer_id = customer_id
+        s.netbank_session_id = netbank_session_id
+        s.netbank_revoked = False
+        if not keep_card:
+            self._clear_pending_request()
+            s.card_id = cards[0]["card_id"] if len(cards) == 1 else None
+        db.sync_chat_session(self.conn, s)
+
+    def revoke_netbank_login(self) -> bool:
+        """網銀已登出或逾時：撤銷以網銀取得的授權。回傳是否有撤銷。"""
+        s = self.session
+        if s.auth_method != "netbank":
+            return False
+        self._clear_pending_request()
+        s.authenticated = False
+        s.auth_method = None
+        s.customer_id = None
+        s.card_id = None
+        s.netbank_session_id = None
+        s.netbank_revoked = True
+        db.sync_chat_session(self.conn, s)
+        return True
+
+    def _clear_pending_request(self) -> None:
+        s = self.session
+        if s.pending_request_id is not None:
+            db.set_limit_request_status(self.conn, s.pending_request_id, "cancelled")
+        s.pending_request_id = None
+        s.pending_created_at_turn = None
+
+    def _account_guard(self):
         if not self.session.authenticated:
             return _not_authenticated(self.session)
+        if self.session.card_id is None:
+            return _card_not_selected()
+        return None
+
+    def _selectable_cards(self):
+        """網銀登入：本人所有有效卡；末四碼驗證：只有當初驗證的那張卡。"""
+        s = self.session
+        cards = db.get_customer_cards(self.conn, s.customer_id)
+        if s.auth_method == "netbank":
+            return cards
+        return [c for c in cards if c["card_id"] == s.card_id]
+
+    # ===== 選卡 =====
+    def list_my_cards(self):
+        if not self.session.authenticated:
+            return _not_authenticated(self.session)
+        return {
+            "cards": [
+                {"card_last4": c["card_last4"], "product_name": c["product_name"],
+                 "selected": c["card_id"] == self.session.card_id}
+                for c in self._selectable_cards()
+            ]
+        }
+
+    def select_card(self, last4: str):
+        s = self.session
+        if not s.authenticated:
+            return _not_authenticated(s)
+        last4 = str(last4).strip()
+        matched = [c for c in self._selectable_cards() if c["card_last4"] == last4]
+        if not matched:
+            return {
+                "error": "card_not_found",
+                "message": "不是本人可查詢的卡片。請依 list_my_cards 的結果請使用者重新選擇。",
+            }
+        if matched[0]["card_id"] != s.card_id:
+            self._clear_pending_request()   # 換卡時，舊卡的待確認調額單不再有效
+            s.card_id = matched[0]["card_id"]
+        return {"status": "selected", "card_last4": last4,
+                "product_name": matched[0]["product_name"]}
+
+    # ===== 帳戶查詢 =====
+    def get_statement(self):
+        denied = self._account_guard()
+        if denied:
+            return denied
         stmt = db.get_latest_statement(self.conn, self.session.card_id)
         if stmt is None:
             return {"error": "no_statement", "message": "查無帳單資料。"}
@@ -239,15 +355,17 @@ class ToolExecutor:
         }
 
     def get_available_credit(self):
-        if not self.session.authenticated:
-            return _not_authenticated(self.session)
+        denied = self._account_guard()
+        if denied:
+            return denied
         credit = db.get_available_credit(self.conn, self.session.card_id)
         card = db.get_card(self.conn, self.session.card_id)
         return {"card_last4": card["card_last4"], "currency": "TWD", **credit}
 
     def get_recent_transactions(self):
-        if not self.session.authenticated:
-            return _not_authenticated(self.session)
+        denied = self._account_guard()
+        if denied:
+            return denied
         rows = db.get_recent_transactions(self.conn, self.session.card_id, limit=5)
         card = db.get_card(self.conn, self.session.card_id)
         return {
@@ -258,8 +376,9 @@ class ToolExecutor:
     # ===== 調額申請 =====
     def request_limit_increase(self, amount: int, reason: str = ""):
         s = self.session
-        if not s.authenticated:
-            return _not_authenticated(s)
+        denied = self._account_guard()
+        if denied:
+            return denied
         if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
             return {"error": "invalid_amount", "message": "金額必須是正整數。"}
         reason = (reason or "").strip()
