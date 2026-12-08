@@ -1,29 +1,58 @@
-"""SQLite 連線與查詢函式。所有 SQL 集中在這個檔案。"""
+"""PostgreSQL 連線與查詢函式。所有 SQL 集中在這個檔案。"""
 import json
-import sqlite3
-from pathlib import Path
-from typing import List, Optional
+import os
+from typing import Any, List, Optional, Sequence
+
+import psycopg
+from psycopg.types.string import TextLoader
 
 from src.session import Session
 
-DB_PATH = Path(__file__).resolve().parent.parent / "db" / "bank.db"
+DEFAULT_DATABASE_URL = "postgresql://bank:bank_local_dev@localhost:5432/bank"
 
 
-def get_connection(db_path: Path = DB_PATH, check_same_thread: bool = True) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path, check_same_thread=check_same_thread)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
+def database_url() -> str:
+    return os.getenv("DATABASE_URL") or DEFAULT_DATABASE_URL
+
+
+class Row(tuple):
+    """與 sqlite3.Row 相同的用法：可用 row[0]、row["欄位"]、dict(row)。"""
+
+    _keys: Sequence[str] = ()
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str):
+            return tuple.__getitem__(self, self._keys.index(key))
+        return tuple.__getitem__(self, key)
+
+    def keys(self) -> List[str]:
+        return list(self._keys)
+
+
+def _row_factory(cursor):
+    keys = [c.name for c in cursor.description] if cursor.description else []
+    row_cls = type("Row", (Row,), {"_keys": keys})
+    return lambda values: row_cls(values)
+
+
+def get_connection(url: Optional[str] = None) -> psycopg.Connection:
+    """autocommit：每個寫入立即生效，對話中的長連線不會卡在未結束的交易。"""
+    conn = psycopg.connect(url or database_url(), autocommit=True, row_factory=_row_factory)
+    # 日期時間以文字讀回（例如 "2026-12-18"、"2026-12-02 08:15:00"），
+    # 工具回傳值才能直接 json.dumps，格式也與舊版 SQLite 一致。
+    for type_name in ("date", "timestamp", "timestamptz"):
+        conn.adapters.register_loader(type_name, TextLoader)
     return conn
 
 
 # ===== 身分驗證 =====
-def find_verification_candidates(conn, last4: str, birthday: str) -> List[sqlite3.Row]:
+def find_verification_candidates(conn, last4: str, birthday: str) -> List[Row]:
     """依末四碼 + 生日找候選持卡人（同一人有多張同末四碼的卡時只取第一張）。"""
     return conn.execute(
         """
         SELECT cu.customer_id, MIN(c.card_id) AS card_id, cu.phone
         FROM customers cu JOIN cards c ON c.customer_id = cu.customer_id
-        WHERE c.card_last4 = ? AND cu.birthday = ? AND c.status = 'active'
+        WHERE c.card_last4 = %s AND cu.birthday = %s AND c.status = 'active'
         GROUP BY cu.customer_id
         """,
         (last4, birthday),
@@ -31,21 +60,21 @@ def find_verification_candidates(conn, last4: str, birthday: str) -> List[sqlite
 
 
 # ===== 帳戶查詢 =====
-def get_card(conn, card_id: int) -> Optional[sqlite3.Row]:
-    return conn.execute("SELECT * FROM cards WHERE card_id = ?", (card_id,)).fetchone()
+def get_card(conn, card_id: int) -> Optional[Row]:
+    return conn.execute("SELECT * FROM cards WHERE card_id = %s", (card_id,)).fetchone()
 
 
-def get_latest_statement(conn, card_id: int) -> Optional[sqlite3.Row]:
+def get_latest_statement(conn, card_id: int) -> Optional[Row]:
     return conn.execute(
-        "SELECT * FROM statements WHERE card_id = ? ORDER BY period_end DESC LIMIT 1",
+        "SELECT * FROM statements WHERE card_id = %s ORDER BY period_end DESC LIMIT 1",
         (card_id,),
     ).fetchone()
 
 
-def get_recent_transactions(conn, card_id: int, limit: int = 5) -> List[sqlite3.Row]:
+def get_recent_transactions(conn, card_id: int, limit: int = 5) -> List[Row]:
     return conn.execute(
         "SELECT merchant, category, amount, currency, txn_time, status "
-        "FROM transactions WHERE card_id = ? ORDER BY txn_time DESC LIMIT ?",
+        "FROM transactions WHERE card_id = %s ORDER BY txn_time DESC LIMIT %s",
         (card_id, limit),
     ).fetchall()
 
@@ -57,10 +86,10 @@ def get_available_credit(conn, card_id: int) -> Optional[dict]:
         return None
     stmt = get_latest_statement(conn, card_id)
     unpaid = stmt["amount_due"] if stmt and stmt["paid_status"] != "paid" else 0
-    since = stmt["period_end"] if stmt else "0000-00-00"
+    since = stmt["period_end"] if stmt else "1900-01-01"
     new_spend = conn.execute(
         "SELECT COALESCE(SUM(amount), 0) FROM transactions "
-        "WHERE card_id = ? AND status = 'posted' AND date(txn_time) > ?",
+        "WHERE card_id = %s AND status = 'posted' AND txn_time::date > %s::date",
         (card_id, since),
     ).fetchone()[0]
     return {
@@ -74,30 +103,29 @@ def create_limit_request(conn, card_id, session_id, original_limit, requested_li
                          max_allowed, reason, status) -> int:
     cur = conn.execute(
         "INSERT INTO limit_increase_requests (card_id, session_id, original_limit, "
-        "requested_limit, max_allowed, reason, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "requested_limit, max_allowed, reason, status) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+        "RETURNING request_id",
         (card_id, session_id, original_limit, requested_limit, max_allowed, reason, status),
     )
-    conn.commit()
-    return cur.lastrowid
+    return cur.fetchone()[0]
 
 
-def get_limit_request(conn, request_id: int) -> Optional[sqlite3.Row]:
+def get_limit_request(conn, request_id: int) -> Optional[Row]:
     return conn.execute(
-        "SELECT * FROM limit_increase_requests WHERE request_id = ?", (request_id,)
+        "SELECT * FROM limit_increase_requests WHERE request_id = %s", (request_id,)
     ).fetchone()
 
 
 def set_limit_request_status(conn, request_id: int, status: str) -> None:
-    confirmed = ", confirmed_at = datetime('now')" if status == "confirmed" else ""
+    confirmed = ", confirmed_at = now()" if status == "confirmed" else ""
     conn.execute(
-        f"UPDATE limit_increase_requests SET status = ?{confirmed} WHERE request_id = ?",
+        f"UPDATE limit_increase_requests SET status = %s{confirmed} WHERE request_id = %s",
         (status, request_id),
     )
-    conn.commit()
 
 
 # ===== FAQ =====
-def get_all_faq(conn) -> List[sqlite3.Row]:
+def get_all_faq(conn) -> List[Row]:
     return conn.execute(
         "SELECT c.name AS category, e.question, e.answer "
         "FROM faq_entries e JOIN faq_categories c ON c.category_id = e.category_id "
@@ -107,36 +135,33 @@ def get_all_faq(conn) -> List[sqlite3.Row]:
 
 # ===== 對話與稽核紀錄 =====
 def create_chat_session(conn) -> int:
-    cur = conn.execute("INSERT INTO chat_sessions DEFAULT VALUES")
-    conn.commit()
-    return cur.lastrowid
+    cur = conn.execute("INSERT INTO chat_sessions DEFAULT VALUES RETURNING session_id")
+    return cur.fetchone()[0]
 
 
 def sync_chat_session(conn, session: Session) -> None:
     conn.execute(
-        "UPDATE chat_sessions SET customer_id = ?, auth_status = ?, failed_attempts = ? "
-        "WHERE session_id = ?",
+        "UPDATE chat_sessions SET customer_id = %s, auth_status = %s, failed_attempts = %s "
+        "WHERE session_id = %s",
         (session.customer_id, session.auth_status, session.failed_attempts, session.session_id),
     )
-    conn.commit()
 
 
 def end_chat_session(conn, session_id: int) -> None:
     conn.execute(
-        "UPDATE chat_sessions SET ended_at = datetime('now') WHERE session_id = ?",
+        "UPDATE chat_sessions SET ended_at = now() WHERE session_id = %s",
         (session_id,),
     )
-    conn.commit()
 
 
 def log_message(conn, session_id: int, role: str, content: str) -> int:
     """content 必須是已遮罩的文字。"""
     cur = conn.execute(
-        "INSERT INTO chat_messages (session_id, role, content) VALUES (?, ?, ?)",
+        "INSERT INTO chat_messages (session_id, role, content) VALUES (%s, %s, %s) "
+        "RETURNING message_id",
         (session_id, role, content),
     )
-    conn.commit()
-    return cur.lastrowid
+    return cur.fetchone()[0]
 
 
 def log_tool_call(conn, message_id: Optional[int], tool_name: str, tool_input: dict,
@@ -145,28 +170,25 @@ def log_tool_call(conn, message_id: Optional[int], tool_name: str, tool_input: d
         return
     conn.execute(
         "INSERT INTO tool_calls (message_id, tool_name, input_json, output_json, success) "
-        "VALUES (?, ?, ?, ?, ?)",
+        "VALUES (%s, %s, %s, %s, %s)",
         (message_id, tool_name,
          json.dumps(tool_input, ensure_ascii=False),
          json.dumps(tool_output, ensure_ascii=False),
          1 if success else 0),
     )
-    conn.commit()
 
 
 def log_auth_attempt(conn, session_id: int, input_last4: Optional[str], result: str) -> None:
     conn.execute(
-        "INSERT INTO auth_attempts (session_id, input_last4, result) VALUES (?, ?, ?)",
+        "INSERT INTO auth_attempts (session_id, input_last4, result) VALUES (%s, %s, %s)",
         (session_id, input_last4, result),
     )
-    conn.commit()
 
 
 def log_security_event(conn, session_id: int, event_type: str, detail: Optional[str],
                        message_id: Optional[int] = None) -> None:
     conn.execute(
         "INSERT INTO security_events (session_id, message_id, event_type, detail) "
-        "VALUES (?, ?, ?, ?)",
+        "VALUES (%s, %s, %s, %s)",
         (session_id, message_id, event_type, detail),
     )
-    conn.commit()

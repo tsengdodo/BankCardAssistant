@@ -73,7 +73,7 @@ def _get_or_create(session_id: Optional[str]):
         if entry:
             entry.last_used = time.monotonic()
             return session_id, entry, False
-        conn = db.get_connection(check_same_thread=False)
+        conn = db.get_connection()
         try:
             agent = ChatAgent(conn)
         except Exception:
@@ -87,9 +87,9 @@ def _get_or_create(session_id: Optional[str]):
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    if not db.DB_PATH.exists():
-        from db import seed
+    from db import seed
 
+    if not seed.is_initialized():
         seed.build()
     yield
     with _sessions_lock:

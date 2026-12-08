@@ -14,7 +14,7 @@ flowchart TD
     D -- "tool_use" --> T["tools.py 執行工具"]
     T --> G{"程式碼守門<br/>已驗證? 範圍限制? 50% 上限?"}
     G -- "不通過" --> E["回傳錯誤或拒絕結果"]
-    G -- "通過" --> DB[("SQLite<br/>customers / cards / statements<br/>transactions / FAQ")]
+    G -- "通過" --> DB[("PostgreSQL<br/>customers / cards / statements<br/>transactions / FAQ")]
     DB --> R["工具結果"]
     E --> A
     R --> A

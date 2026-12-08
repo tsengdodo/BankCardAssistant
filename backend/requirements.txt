@@ -3,3 +3,4 @@ python-dotenv
 pytest
 fastapi
 uvicorn
+psycopg[binary]

@@ -1,6 +1,8 @@
 # ER Model
 
-SQLite 資料庫共 11 張表：使用者與帳戶、對話紀錄、調額流程、安全稽核、FAQ。
+PostgreSQL 資料庫共 11 張表：使用者與帳戶、對話紀錄、調額流程、安全稽核、FAQ。定義在 `backend/db/schema.sql`。
+
+型別對應：`int` 為 `INTEGER`（主鍵為 `GENERATED ALWAYS AS IDENTITY`）、`string` 為 `TEXT`、`date` 為 `DATE`；`txn_time` 為 `TIMESTAMP`（不含時區，交易當地時間），其餘 `datetime` 欄位為 `TIMESTAMPTZ`。
 
 ```mermaid
 erDiagram
