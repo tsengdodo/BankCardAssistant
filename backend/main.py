@@ -15,11 +15,17 @@ def main() -> int:
         print("找不到 ANTHROPIC_API_KEY。請複製 .env.example 為 .env 並填入金鑰。")
         return 1
 
-    if not db.DB_PATH.exists():
-        from db import seed
+    import psycopg
 
-        seed.build()
-        print(f"（已建立示範資料庫：{db.DB_PATH.name}）")
+    from db import seed
+
+    try:
+        if not seed.is_initialized():
+            seed.build()
+            print("（已建立示範資料庫）")
+    except psycopg.OperationalError:
+        print("無法連線到資料庫。請先在專案根目錄執行 docker compose up -d，並確認 .env 的 DATABASE_URL。")
+        return 1
 
     import anthropic
 

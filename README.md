@@ -22,10 +22,11 @@
 ## 快速開始（後端 CLI）
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-cp .env.example .env        # 填入 ANTHROPIC_API_KEY
+cp .env.example .env        # 填入 ANTHROPIC_API_KEY（資料庫連線字串已有本機預設值）
+docker compose up -d        # 啟動本機 PostgreSQL（需要 Docker Desktop）
 cd backend
 pip install -r requirements.txt
-python db/seed.py           # 建立 backend/db/bank.db（虛構種子資料）
+python db/seed.py           # 清空並重建資料庫（虛構種子資料：4 位固定測試持卡人 + 30 位產生的持卡人）
 python main.py
 ```
 
@@ -43,6 +44,6 @@ cd frontend && npm install && npm run dev
 ## 測試
 ```bash
 cd backend
-pytest              # 確定性測試，不需要 API key
+pytest              # 確定性測試，不需要 API key（需先 docker compose up -d）
 pytest -m live      # 7 個情境，會呼叫真實 API
 ```

@@ -1,6 +1,8 @@
 # ER Model
 
-SQLite 資料庫共 11 張表：使用者與帳戶、對話紀錄、調額流程、安全稽核、FAQ。
+PostgreSQL 資料庫共 11 張表：使用者與帳戶、對話紀錄、調額流程、安全稽核、FAQ。定義在 `backend/db/schema.sql`。
+
+型別對應：`int` 為 `INTEGER`（主鍵為 `GENERATED ALWAYS AS IDENTITY`）、`string` 為 `TEXT`、`date` 為 `DATE`；`txn_time` 為 `TIMESTAMP`（不含時區，交易當地時間），其餘 `datetime` 欄位為 `TIMESTAMPTZ`。
 
 ```mermaid
 erDiagram
@@ -88,7 +90,7 @@ erDiagram
         string tool_name
         string input_json
         string output_json
-        boolean success
+        int success "1 成功 / 0 失敗"
         datetime created_at
     }
     AUTH_ATTEMPTS {
@@ -124,3 +126,6 @@ erDiagram
 - `auth_attempts` 只存輸入的末四碼與結果，不存使用者輸入的生日。
 - `chat_messages.content` 寫入前先經遮罩。
 - `chat_sessions.customer_id` 在驗證成功前為 NULL。
+- `TIMESTAMPTZ` 欄位預設 `now()`，以 UTC 儲存；`txn_time` 是交易當地時間，不含時區。
+- 讀取時日期與時間一律轉成文字（例如 `2026-12-18`、`2026-12-02 08:15:00`），工具回傳值可直接轉成 JSON。
+- 資料表由 `backend/db/seed.py` 建立：先清空 `public` schema，再執行 `schema.sql` 並寫入虛構種子資料。

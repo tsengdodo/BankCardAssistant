@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from db import seed
 from src import db
 from src.agent import FALLBACK_REPLY, MAX_TOOL_ROUNDS, ChatAgent
 
@@ -38,12 +37,8 @@ class FakeClient:
 
 
 @pytest.fixture
-def conn(tmp_path):
-    path = tmp_path / "agent.db"
-    seed.build(path)
-    c = db.get_connection(path)
-    yield c
-    c.close()
+def conn(fresh_conn):
+    return fresh_conn
 
 
 def tool_results(call):

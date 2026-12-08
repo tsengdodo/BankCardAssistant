@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案概述
 
-銀行信用卡客服 chatbot：Python 3.9 + Anthropic SDK，CLI 介面，SQLite 儲存。需求原文見 `requirement001.md`，其 7 個測試情境是驗收標準。設計文件（Mermaid）在 `docs/`：`system-flow.md`、`user-flow.md`、`er-model.md`。
+銀行信用卡客服 chatbot：Python 3.9 + Anthropic SDK，CLI 介面，PostgreSQL 儲存（本機用 Docker）。需求原文見 `requirement001.md`，其 7 個測試情境是驗收標準。設計文件（Mermaid）在 `docs/`：`system-flow.md`、`user-flow.md`、`er-model.md`。
 
 專案分為 `backend/`（Python：`main.py`、`src/`、`db/`、`tests/`）與 `frontend/`（React + Vite + TypeScript + Tailwind + shadcn/ui 的銀行首頁與智能小助理對話框）。`prototype/` 是前端的單檔 HTML 設計稿。下文的後端路徑（`src/`、`db/`、`tests/`、`pytest`）都相對於 `backend/`。前端對話框經 `frontend/src/lib/chat-api.ts`（唯一出口）呼叫 `backend/api.py` 的 FastAPI。
 
@@ -12,9 +12,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 source .venv/bin/activate                # 或直接用 .venv/bin/python（.venv 與 .env 在專案根目錄）
+docker compose up -d                     # (專案根目錄) 啟動 PostgreSQL；pytest、main.py、api.py 都需要它
 cd backend
 pip install -r requirements.txt
-python db/seed.py                        # 重建 backend/db/bank.db（會刪除舊檔）
+python db/seed.py                        # 清空 DATABASE_URL 指向的資料庫並重建種子資料
 python main.py                           # CLI 對話，需要 .env 內的 ANTHROPIC_API_KEY
 
 # 網頁版：兩個終端機，.env 需有 ANTHROPIC_API_KEY
@@ -23,14 +24,15 @@ cd frontend && npm install && npm run dev                          # 前端 http
 npm run build                            # (frontend/) tsc -b && vite build
 npm run lint                             # (frontend/) oxlint
 
-pytest                                   # 離線測試（預設排除 live），不需要 API key
+pytest                                   # 離線測試（預設排除 live），不需要 API key，但需要 PostgreSQL
 pytest tests/test_tools.py::test_confirm_blocked_in_same_turn_as_request   # 單一測試
 pytest -m live                           # 真實 API 的 7 個情境（9 個測試），約 1~10 分鐘
 ```
 
 - `pytest.ini` 的 `addopts = -m "not live"` 讓 live 測試預設不跑；`pythonpath = .` 讓測試能 import `src` 與 `db`。
 - 後端沒有設定 linter / formatter；前端有 oxlint。
-- `.env`、`backend/db/bank.db`、`.venv/`、`node_modules/`、`dist/` 都被 `.gitignore` 排除；`.env.example` 有納入版控。
+- 資料庫連線：`DATABASE_URL`（開發）與 `TEST_DATABASE_URL`（測試，預設 `bank_test`）。未設定時使用 `docker-compose.yml` 的本機預設帳密。`bank_test` 由 `backend/db/init/` 在 Docker volume 第一次建立時建立；若 volume 早於此設定存在，要 `docker compose down -v` 重建。
+- `.env`、`.venv/`、`node_modules/`、`dist/` 都被 `.gitignore` 排除；`.env.example` 有納入版控。
 
 ## Commit 前的固定動作
 - 使用者要求 commit 時，先列出檔案與 commit 訊息草稿，等使用者確認或修改後才執行。
@@ -58,13 +60,13 @@ CLI 請求流程：`main.py` → `ChatAgent.run_turn`（`src/agent.py`）→ Cla
 
 ## 測試分層
 
-- `tests/test_tools.py`：直接呼叫 `ToolExecutor`，每個測試用 `db/seed.py::build` 在 `tmp_path` 建獨立資料庫。
+- `tests/test_tools.py`：直接呼叫 `ToolExecutor`，每個測試用 `tests/conftest.py::fresh_conn`，以 `db/seed.py::build` 清空並重建測試資料庫（`TEST_DATABASE_URL`，與 `DATABASE_URL` 相同時會拒絕執行）。
 - `tests/test_agent.py`：用腳本化的 `FakeClient` 驗證迴圈邏輯，不呼叫 API。
 - `tests/test_cases.py`：真實 API。斷言以資料庫狀態、工具呼叫紀錄為主，文字只檢查「不該出現的資料」，因為模型回覆每次不同。離線假 client 測不出的問題（如 thinking 區塊）只有這層會暴露。
 
 ## 種子資料（測試依賴這些固定值）
 
-`db/seed.py` 的虛構持卡人：王小明（末四碼 1234、生日 1990-05-12、額度 10 萬、可用額度 75,915、6 筆交易）、林美華（8812，「老婆」案例）、陳大文與張志強（末四碼 5566 + 生日 1988-07-20 相同，手機末三碼 333 / 444，用來測撞號）。修改種子資料會讓測試的硬編碼數字失效。
+`db/seed.py` 的虛構持卡人：王小明（末四碼 1234、生日 1990-05-12、額度 10 萬、可用額度 75,915、6 筆交易）、林美華（8812，「老婆」案例）、陳大文與張志強（末四碼 5566 + 生日 1988-07-20 相同，手機末三碼 333 / 444，用來測撞號）。修改這 4 位會讓測試的硬編碼數字失效。另外 30 位持卡人由 `generate_extra_data()` 以固定亂數種子與固定基準日 `TODAY` 產生，末四碼會避開上述 4 位使用中的號碼。
 
 ## 環境注意
 

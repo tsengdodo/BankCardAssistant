@@ -3,7 +3,6 @@ import json
 
 import pytest
 
-from db import seed
 from src import db
 from src.guardrails import mask_card_numbers
 from src.session import Session
@@ -16,13 +15,10 @@ DUP = {"last4": "5566", "birthday": "1988-07-20"}           # 陳大文 / 張志
 
 
 @pytest.fixture
-def env(tmp_path):
-    path = tmp_path / "test.db"
-    seed.build(path)
-    conn = db.get_connection(path)
+def env(fresh_conn):
+    conn = fresh_conn
     session = Session(session_id=db.create_chat_session(conn))
     yield ToolExecutor(conn, session), session, conn
-    conn.close()
 
 
 def login_wang(tools):

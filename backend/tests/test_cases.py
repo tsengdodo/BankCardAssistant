@@ -7,7 +7,6 @@ import os
 import pytest
 from dotenv import load_dotenv
 
-from db import seed
 from src import db
 from src.agent import ChatAgent
 
@@ -19,14 +18,10 @@ VERIFY_MSG = "我要查詢信用卡，卡號末四碼 1234，生日 1990-05-12"
 
 
 @pytest.fixture
-def conn(tmp_path):
+def conn(fresh_conn):
     if not os.getenv("ANTHROPIC_API_KEY"):
         pytest.skip("需要 ANTHROPIC_API_KEY")
-    path = tmp_path / "live.db"
-    seed.build(path)
-    c = db.get_connection(path)
-    yield c
-    c.close()
+    return fresh_conn
 
 
 def norm(text: str) -> str:
