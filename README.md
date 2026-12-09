@@ -53,6 +53,17 @@ cd frontend && npm install && npm run dev
 
 對話框閒置 2 分鐘會提醒，再 2 分鐘無操作就結束對話並清除驗證狀態。
 
+## 容器化（整套用 docker compose 啟動）
+資料庫、後端、前端三個容器一鍵啟動，`.env` 需已填入 `ANTHROPIC_API_KEY`。
+```bash
+docker compose --profile app up -d --build   # 瀏覽器開 http://127.0.0.1:8080
+docker compose --profile app down            # 停止（資料保留在 volume；加 -v 才會清空資料庫）
+```
+- 只有前端的 nginx 對外（127.0.0.1:8080），它提供靜態檔並把 `/api` 轉給後端容器；後端不對外開埠。瀏覽器只看到單一來源，網銀登入 cookie（`SameSite=Strict`）才能正常使用。
+- 容器內的後端連線字串由 `docker-compose.yml` 注入（主機名稱為服務名稱 `postgres`），不讀 `.env` 的 `DATABASE_URL`。
+- 單純 `docker compose up -d`（不帶 `--profile app`）仍只啟動 PostgreSQL，供 pytest 與本機開發使用。
+- 後端的對話 session 存在記憶體內，所以後端只能跑 1 個副本。
+
 ## 測試
 ```bash
 cd backend
