@@ -138,7 +138,7 @@ def test_revoke_does_not_touch_card_verified_session(env):
 
 
 def test_status_note_reflects_session():
-    """NB-TOOL-08：system prompt 的「系統狀態」依對話狀態產生對應內容。"""
+    """NB-TOOL-08：「系統狀態」依對話狀態產生對應內容。"""
     s = Session()
     assert status_note(s) == ""
     s.authenticated, s.auth_method, s.card_id = True, "netbank", None
@@ -165,8 +165,18 @@ def _tool_use(id_, name, **inp):
     return SimpleNamespace(type="tool_use", id=id_, name=name, input=inp)
 
 
+def _last_non_system(messages):
+    """取出最後一則非 system 的訊息（系統狀態可能附加在尾端）。"""
+    return [m for m in messages if m["role"] != "system"][-1]
+
+
+def _latest_status(call):
+    """取出一次模型呼叫中最新一則系統狀態訊息的內容。"""
+    return [m["content"] for m in call["messages"] if m["role"] == "system"][-1]
+
+
 class FakeClient:
-    """每次呼叫都先查帳單再回覆文字，記錄送出的 system prompt 與工具結果。"""
+    """每次呼叫都先查帳單再回覆文字，記錄送出的訊息與工具結果。"""
 
     def __init__(self):
         """準備記錄每次呼叫的參數。"""
@@ -176,13 +186,14 @@ class FakeClient:
     def _create(self, **kwargs):
         """模擬 messages.create：收到使用者訊息就先呼叫 get_statement，收到工具結果就回覆文字。"""
         self.calls.append(copy.deepcopy(kwargs))
-        if kwargs["messages"][-1]["role"] == "user" and isinstance(kwargs["messages"][-1]["content"], str):
+        last = _last_non_system(kwargs["messages"])
+        if last["role"] == "user" and isinstance(last["content"], str):
             return _reply(_tool_use(f"t{len(self.calls)}", "get_statement"), stop="tool_use")
         return _reply(_text("好的"))
 
     def last_tool_result(self):
         """取出最近一次送給模型的工具結果（已解析成 dict）。"""
-        return json.loads(self.calls[-1]["messages"][-1]["content"][0]["content"])
+        return json.loads(_last_non_system(self.calls[-1]["messages"])["content"][0]["content"])
 
 
 @pytest.fixture
@@ -263,21 +274,22 @@ def test_expired_login_is_rejected(client):
 
 
 def test_chat_uses_login_without_verification(client):
-    """NB-CHAT-01：登入後在對話直接查到帳單，system prompt 含「已登入網路銀行」。"""
+    """NB-CHAT-01：登入後在對話直接查到帳單，系統狀態訊息含「已登入網路銀行」。"""
     client.post("/api/auth/login", json=WANG_LOGIN)
     client.post("/api/chat", json={"message": "我這期帳單多少"})
     assert client.fake.last_tool_result()["amount_due"] == 23580
-    assert "已登入網路銀行" in client.fake.calls[0]["system"]
+    assert "已登入網路銀行" in _latest_status(client.fake.calls[0])
 
 
 def test_chat_loses_access_after_logout(client):
-    """NB-CHAT-02：對話中途登出後無法再查帳單，system prompt 提示已登出。"""
+    """NB-CHAT-02：對話中途登出後無法再查帳單，系統狀態訊息提示已登出，system prompt 不變。"""
     client.post("/api/auth/login", json=WANG_LOGIN)
     sid = client.post("/api/chat", json={"message": "帳單"}).json()["session_id"]
     client.post("/api/auth/logout")
     client.post("/api/chat", json={"session_id": sid, "message": "再查一次"})
     assert client.fake.last_tool_result()["error"] == "not_authenticated"
-    assert "已登出或逾時" in client.fake.calls[-1]["system"]
+    assert "已登出或逾時" in _latest_status(client.fake.calls[-1])
+    assert len({c["system"] for c in client.fake.calls}) == 1
 
 
 def test_chat_without_login_still_requires_verification(client):

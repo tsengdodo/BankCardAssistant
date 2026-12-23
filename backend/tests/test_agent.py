@@ -7,6 +7,7 @@ import pytest
 
 from src import db
 from src.agent import FALLBACK_REPLY, MAX_TOOL_ROUNDS, ChatAgent
+from src.prompts import STATUS_CLEARED, SYSTEM_PROMPT
 
 WANG = {"last4": "1234", "birthday": "1990-05-12"}
 
@@ -189,3 +190,59 @@ def test_tool_loop_is_bounded(conn):
     agent = ChatAgent(conn, client=client)
     assert agent.run_turn("x") == FALLBACK_REPLY
     assert len(client.calls) == MAX_TOOL_ROUNDS
+
+
+def assert_append_only(calls):
+    """檢查每次呼叫的 system / tools 都相同，且 messages 只在前一次的尾端增加。"""
+    for prev, cur in zip(calls, calls[1:]):
+        assert cur["system"] == prev["system"] == SYSTEM_PROMPT
+        assert cur["tools"] == prev["tools"]
+        assert cur["messages"][:len(prev["messages"])] == prev["messages"]
+
+
+def system_messages(call):
+    """取出一次模型呼叫中所有 system 訊息的內容。"""
+    return [m["content"] for m in call["messages"] if m["role"] == "system"]
+
+
+def test_history_is_append_only_when_auth_status_changes(conn):
+    """AGENT-12：網銀登出後改用末四碼驗證，system prompt 不變、歷史只增不改，狀態只在變更時告知。"""
+    client = FakeClient([
+        reply(text("請先驗證。")),
+        reply(text("請提供末四碼與生日。")),
+        reply(tool_use("t1", "verify_identity", **WANG), stop="tool_use"),
+        reply(text("驗證完成。")),
+        reply(text("還需要什麼服務？")),
+    ])
+    agent = ChatAgent(conn, client=client)
+    agent.session.netbank_revoked = True      # 對話中途登出網銀後的狀態
+    agent.run_turn("我想查帳單")
+    agent.run_turn("怎麼驗證？")
+    agent.run_turn("1234，1990-05-12")         # 同一輪內驗證成功，狀態改變
+    agent.run_turn("哈囉")
+
+    assert_append_only(client.calls)
+    assert len(system_messages(client.calls[2])) == 1          # 狀態沒變就不重複告知
+    notes = system_messages(client.calls[-1])
+    assert len(notes) == 2 and "已登出或逾時" in notes[0] and notes[1] == STATUS_CLEARED
+
+
+def test_failed_call_does_not_leave_status_message_in_history(conn):
+    """AGENT-13：呼叫失敗時不留下 system 訊息，下一則訊息會重新告知且位置合法。"""
+    client = FakeClient([reply(text("請先驗證。"))])
+    create = client.messages.create
+
+    def fail(**kwargs):
+        """模擬 Claude API 暫時失敗。"""
+        raise RuntimeError("API 暫時失敗")
+
+    agent = ChatAgent(conn, client=client)
+    agent.session.netbank_revoked = True
+    client.messages.create = fail
+    with pytest.raises(RuntimeError):
+        agent.run_turn("查帳單")
+    assert [m["role"] for m in agent.messages] == ["user"]
+
+    client.messages.create = create
+    assert agent.run_turn("再試一次") == "請先驗證。"
+    assert [m["role"] for m in client.calls[0]["messages"]] == ["user", "user", "system"]

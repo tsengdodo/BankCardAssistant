@@ -2,6 +2,9 @@
 
 流程：送出 messages → 若 stop_reason == "tool_use" 就執行工具並回填 tool_result →
 重複，直到模型給出最終文字回覆。使用者輸入與模型輸出在送出、寫入紀錄前都會遮罩卡號。
+
+對話歷史只增不改：thinking 區塊的 signature 綁定產生當時的 system prompt、tools 與先前訊息，
+任何一項改變，之後每次呼叫都可能回 400。因此 system prompt 固定，狀態變更以附加訊息告知。
 """
 import json
 import os
@@ -9,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from src import db
 from src.guardrails import mask_card_numbers
-from src.prompts import SYSTEM_PROMPT, status_note
+from src.prompts import STATUS_CLEARED, SYSTEM_PROMPT, status_note
 from src.session import Session
 from src.tools import TOOL_SCHEMAS, ToolExecutor
 
@@ -48,6 +51,13 @@ class ChatAgent:
             client = anthropic.Anthropic()
         self.client = client
         self.messages: List[Dict[str, Any]] = []
+        self._announced_status = ""   # 最近一次成功告知模型的系統狀態
+
+    def _status_update(self, note: str) -> List[Dict[str, Any]]:
+        """系統狀態與上次告知的不同時，回傳要附加在對話尾端的 system 訊息；沒有變更則為空清單。"""
+        if note == self._announced_status:
+            return []
+        return [{"role": "system", "content": note or STATUS_CLEARED}]
 
     def run_turn(self, user_text: str) -> str:
         """處理一則使用者訊息：遮罩、記錄、呼叫模型並執行工具，直到模型給出最終回覆後回傳。"""
@@ -59,13 +69,18 @@ class ChatAgent:
         tool_records: List[Dict[str, Any]] = []
         reply = FALLBACK_REPLY
         for _ in range(MAX_TOOL_ROUNDS):
+            note = status_note(self.session)
+            update = self._status_update(note)
             response = self.client.messages.create(
                 model=self.model,
                 max_tokens=MAX_TOKENS,
-                system=SYSTEM_PROMPT + status_note(self.session),
+                system=SYSTEM_PROMPT,
                 tools=TOOL_SCHEMAS,
-                messages=self.messages,
+                messages=self.messages + update,
             )
+            # 呼叫成功才寫入歷史：system 訊息後面必須接 assistant，失敗時留下會讓之後的呼叫都回 400
+            self.messages.extend(update)
+            self._announced_status = note
             self.messages.append(
                 {"role": "assistant", "content": [_block_to_dict(b) for b in response.content]}
             )
