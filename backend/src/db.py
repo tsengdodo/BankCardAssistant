@@ -8,12 +8,13 @@ from psycopg.types.string import TextLoader
 
 from src.session import Session
 
-DEFAULT_DATABASE_URL = "postgresql://bank:bank_local_dev@localhost:5432/bank"
-
 
 def database_url() -> str:
-    """回傳資料庫連線字串：環境變數 DATABASE_URL，未設定時用本機 Docker 的預設值。"""
-    return os.getenv("DATABASE_URL") or DEFAULT_DATABASE_URL
+    """回傳應用程式的連線字串（環境變數 DATABASE_URL，帳號為只有 DML 權限的 bank_app）；未設定時報錯。"""
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        raise RuntimeError("未設定 DATABASE_URL，請參考 .env.example 設定 .env。")
+    return url
 
 
 class Row(tuple):
@@ -47,6 +48,17 @@ def get_connection(url: Optional[str] = None) -> psycopg.Connection:
     for type_name in ("date", "timestamp", "timestamptz"):
         conn.adapters.register_loader(type_name, TextLoader)
     return conn
+
+
+# ===== 啟動檢查 =====
+def startup_problem(url: Optional[str] = None) -> Optional[str]:
+    """檢查資料庫是否可用：缺資料表或沒有資料時回傳處理方式說明，正常回傳 None。只查詢，不建表。"""
+    with get_connection(url) as conn:
+        if conn.execute("SELECT to_regclass('public.customers')").fetchone()[0] is None:
+            return "資料庫尚未建立資料表，請在專案根目錄執行 docker compose up -d（由 Flyway 建表）。"
+        if conn.execute("SELECT 1 FROM customers LIMIT 1").fetchone() is None:
+            return "資料庫沒有資料，請在 backend/ 執行 python db/seed.py 寫入種子資料。"
+    return None
 
 
 # ===== 身分驗證 =====

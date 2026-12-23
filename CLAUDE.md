@@ -12,10 +12,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 source .venv/bin/activate                # 或直接用 .venv/bin/python（.venv 與 .env 在專案根目錄）
-docker compose up -d                     # (專案根目錄) 啟動 PostgreSQL；pytest、main.py、api.py 都需要它
+docker compose up -d                     # (專案根目錄) 啟動 PostgreSQL + db-init 建帳號 + Flyway 建表（docker wait bankcard-flyway 等完成）；pytest、main.py、api.py 都需要它
 cd backend
 pip install -r requirements.txt
-python db/seed.py                        # 清空 DATABASE_URL 指向的資料庫並重建種子資料
+python db/seed.py                        # 清空 OWNER_DATABASE_URL 指向的資料庫並重寫種子資料（不建表）
 python main.py                           # CLI 對話，需要 .env 內的 ANTHROPIC_API_KEY
 
 # 網頁版：兩個終端機，.env 需有 ANTHROPIC_API_KEY
@@ -32,10 +32,12 @@ pytest -m live                           # 真實 API 的 7 個情境（9 個測
 
 - `pytest.ini` 的 `addopts = -m "not live"` 讓 live 測試預設不跑；`pythonpath = .` 讓測試能 import `src` 與 `db`。
 - 後端沒有設定 linter / formatter；前端有 oxlint。
-- 資料庫連線：`DATABASE_URL`（開發）與 `TEST_DATABASE_URL`（測試，預設 `bank_test`）。未設定時使用 `docker-compose.yml` 的本機預設帳密。`bank_test` 由 `backend/db/init/` 在 Docker volume 第一次建立時建立；若 volume 早於此設定存在，要 `docker compose down -v` 重建。
+- 資料庫帳號分權：`bank_admin`（只給 compose 的 postgres / db-init）、`bank_owner`（DDL，Flyway 與 `seed.py`）、`bank_app`（只有 DML，API / CLI）。帳號由 `backend/db/roles/roles.sql` 建立，資料表權限由 `backend/db/migrations/afterMigrate.sql` 授予，兩者都可重複執行。密碼只在 `.env`，沒有預設值。
+- 資料庫連線：`DATABASE_URL` / `TEST_DATABASE_URL` 用 `bank_app`，`OWNER_DATABASE_URL` / `TEST_OWNER_DATABASE_URL` 用 `bank_owner`；開發庫 `bank`、測試庫 `bank_test`。應用程式碼不可使用 owner 連線。
+- 結構變更：新增 `backend/db/migrations/V{n}__說明.sql` 後執行 `docker compose up -d`，不可修改已套用的版本檔。API / CLI 啟動只檢查（`db.startup_problem`），缺表或沒資料就停止，不自動建立。
 - `.env`、`.venv/`、`node_modules/`、`dist/` 都被 `.gitignore` 排除；`.env.example` 有納入版控。
 
-- 容器化：`backend/Dockerfile`、`frontend/Dockerfile`（multi-stage，nginx 提供靜態檔並轉發 `/api` 到 `backend:8000`，設定在 `frontend/nginx.conf`）。`backend` / `frontend` 服務掛在 compose 的 `app` profile，所以單純 `docker compose up -d` 仍只啟動 PostgreSQL。容器內的 `DATABASE_URL` 由 compose 注入（主機名稱 `postgres`）。後端 session 在記憶體，只能跑 1 個副本。
+- 容器化：`backend/Dockerfile`、`frontend/Dockerfile`（multi-stage，nginx 提供靜態檔並轉發 `/api` 到 `backend:8000`，設定在 `frontend/nginx.conf`）。`backend` / `frontend` 服務掛在 compose 的 `app` profile，所以單純 `docker compose up -d` 只啟動 PostgreSQL 並執行 `db-init`、`flyway`。容器內的 `DATABASE_URL` 由 compose 注入（主機名稱 `postgres`）。後端 session 在記憶體，只能跑 1 個副本。
 
 ## Commit 前的固定動作
 - 使用者要求 commit 時，先列出檔案與 commit 訊息草稿，等使用者確認或修改後才執行。
@@ -66,9 +68,10 @@ CLI 請求流程：`main.py` → `ChatAgent.run_turn`（`src/agent.py`）→ Cla
 
 ## 測試分層
 
-- `tests/test_tools.py`：直接呼叫 `ToolExecutor`，每個測試用 `tests/conftest.py::fresh_conn`，以 `db/seed.py::build` 清空並重建測試資料庫（`TEST_DATABASE_URL`，與 `DATABASE_URL` 相同時會拒絕執行）。
+- `tests/test_tools.py`：直接呼叫 `ToolExecutor`，每個測試用 `tests/conftest.py::fresh_conn`，以 `db/seed.py::build`（bank_owner）清空並重寫測試資料，再提供 bank_app 連線（測試庫與開發庫同名時會拒絕執行）。
 - `tests/test_agent.py`：用腳本化的 `FakeClient` 驗證迴圈邏輯，不呼叫 API。
 - `tests/test_netbank.py`：密碼雜湊、網銀承接與選卡（工具層），以及用 FastAPI `TestClient` 測 `/api/auth/*` 與 `/api/chat` 的 cookie 流程（`ChatAgent` 換成假 client、`DATABASE_URL` 指向測試庫）。
+- `tests/test_db_roles.py`：`bank_app` 只有 DML、不能改結構；API 沒有資料時拒絕啟動。
 - `tests/test_cases.py`：真實 API。斷言以資料庫狀態、工具呼叫紀錄為主，文字只檢查「不該出現的資料」，因為模型回覆每次不同。離線假 client 測不出的問題（如 thinking 區塊）只有這層會暴露。
 
 ## 種子資料（測試依賴這些固定值）

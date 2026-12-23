@@ -1,11 +1,14 @@
-"""建立 PostgreSQL 資料表並寫入虛構種子資料。
+"""清空資料並寫入虛構種子資料。資料表由 Flyway 建立（db/migrations/），這裡不建表。
 
-用法：python db/seed.py        （會清空 DATABASE_URL 指向的資料庫後重建）
+用法：python db/seed.py        （會清空 OWNER_DATABASE_URL 指向的資料庫的所有資料）
+
+使用 bank_owner 帳號：清空資料（TRUNCATE）與重設流水號需要資料表擁有者權限，bank_app 做不到。
 
 所有人名、卡號末四碼、金額皆為虛構，僅供練習。
 前 4 位持卡人是測試依賴的固定資料；其餘由 generate_extra_data() 以固定亂數種子產生。
 """
 import functools
+import os
 import random
 import sys
 from datetime import date, datetime, timedelta
@@ -13,15 +16,15 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 import psycopg
+from psycopg import sql
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from src.db import database_url  # noqa: E402
 from src.passwords import hash_password  # noqa: E402
 
-SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+FLYWAY_HISTORY_TABLE = "flyway_schema_history"   # Flyway 的版本紀錄，清空資料時要保留
 
 CUSTOMERS = [
     # (name, birthday, phone)
@@ -312,13 +315,31 @@ def _insert(cur, customers, cards, statements, transactions) -> None:
     )
 
 
+def owner_database_url() -> str:
+    """回傳 bank_owner 的連線字串（環境變數 OWNER_DATABASE_URL）；未設定時報錯。"""
+    url = os.getenv("OWNER_DATABASE_URL")
+    if not url:
+        raise RuntimeError("未設定 OWNER_DATABASE_URL，請參考 .env.example 設定 .env。")
+    return url
+
+
+def _truncate_all(cur) -> None:
+    """清空 public schema 的所有資料表並重設流水號（保留 Flyway 版本紀錄）；沒有資料表時報錯。"""
+    cur.execute(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> %s",
+        (FLYWAY_HISTORY_TABLE,),
+    )
+    tables = [sql.Identifier("public", row[0]) for row in cur.fetchall()]
+    if not tables:
+        raise RuntimeError("資料庫尚未建立資料表，請先在專案根目錄執行 docker compose up -d（由 Flyway 建表）。")
+    cur.execute(sql.SQL("TRUNCATE {} RESTART IDENTITY").format(sql.SQL(", ").join(tables)))
+
+
 def build(url: Optional[str] = None) -> None:
-    """清空 public schema 後重建資料表與種子資料（整個過程在同一個交易內）。"""
-    with psycopg.connect(url or database_url()) as conn:
+    """清空所有資料後重新寫入種子資料（整個過程在同一個交易內）；url 必須是 bank_owner 的連線。"""
+    with psycopg.connect(url or owner_database_url()) as conn:
         with conn.cursor() as cur:
-            cur.execute("DROP SCHEMA IF EXISTS public CASCADE")
-            cur.execute("CREATE SCHEMA public")
-            cur.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
+            _truncate_all(cur)
             _insert(cur, CUSTOMERS, CARDS, STATEMENTS, TRANSACTIONS)
             _insert(cur, *generate_extra_data(len(CUSTOMERS) + 1, len(CARDS) + 1))
             accounts = NETBANK_ACCOUNTS + generate_netbank_accounts(
@@ -340,15 +361,9 @@ def build(url: Optional[str] = None) -> None:
                 )
 
 
-def is_initialized(url: Optional[str] = None) -> bool:
-    """資料表是否已建立（main.py / api.py 啟動時用來決定要不要自動建立種子資料）。"""
-    with psycopg.connect(url or database_url()) as conn:
-        return conn.execute("SELECT to_regclass('public.customers')").fetchone()[0] is not None
-
-
 if __name__ == "__main__":
     from dotenv import load_dotenv
 
     load_dotenv(BACKEND_DIR.parent / ".env")
     build()
-    print("已重建資料庫並寫入種子資料")
+    print("已清空資料並寫入種子資料")

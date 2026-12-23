@@ -9,12 +9,13 @@
 | 工具層 | `backend/tests/test_tools.py` | 直接呼叫 `ToolExecutor`：遮罩、驗證、權限、調額、稽核 | PostgreSQL |
 | Agent 迴圈 | `backend/tests/test_agent.py` | 用腳本化假 client 驗證 tool-use 迴圈，不呼叫 Claude API | PostgreSQL |
 | 網銀登入 | `backend/tests/test_netbank.py` | 密碼雜湊、網銀承接與選卡、`/api/auth/*` 與 `/api/chat` 的 cookie 流程（FastAPI `TestClient` + 假 client） | PostgreSQL |
+| 帳號分權 | `backend/tests/test_db_roles.py` | `bank_app` 只有 DML、不能改結構；啟動檢查 | PostgreSQL |
 | 需求驗收（live） | `backend/tests/test_cases.py` | `requirement001.md` 的 7 個情境，呼叫真實 Claude API | PostgreSQL + `ANTHROPIC_API_KEY` |
 
 ```bash
 docker compose up -d          # 專案根目錄，啟動 PostgreSQL
 cd backend
-pytest                        # 離線測試（工具層、Agent 迴圈、網銀登入）
+pytest                        # 離線測試（工具層、Agent 迴圈、網銀登入、帳號分權）
 pytest -m live                # 需求驗收，會呼叫真實 API、產生費用，約 1~10 分鐘
 ```
 
@@ -28,6 +29,7 @@ pytest -m live                # 需求驗收，會呼叫真實 API、產生費�
 | 2026-12-08 | `feature/add-netbank-login`（33c9a55） | ✅ 77 passed | ⏸ 未執行 | ✅ 經 Vite 代理實測登入 / 查詢狀態 / 登出；⏸ 瀏覽器操作未測 | 新增網銀登入，新增 24 個測試 |
 | 2026-12-08 | `fix/add-function-comments` | ✅ 77 passed | ⏸ 未執行 | ✅ 前端 build 成功 | 只補函式註解；測試 docstring 標上本文件的案例編號 |
 | 2026-12-09 | `feature/add-dockerfile` | ✅ 77 passed | ⏸ 未執行 | ✅ 三個容器啟動、經 nginx（8080）呼叫 `/api/health`、登入取得 cookie 與查狀態；⏸ 瀏覽器對話未測 | 新增前後端 Dockerfile 與 compose 容器化，未新增測試 |
+| 2026-12-23 | `feature/add-db-role-separation` | ✅ 91 passed | ⏸ 未執行 | ✅ `db-init` / `flyway` 重複執行；空資料庫時 API 與 CLI 拒絕啟動並提示；整套容器啟動，經 nginx（8080）登入 / 查狀態 / 登出；⏸ 瀏覽器對話未測 | 資料庫帳號分權、改由 Flyway 建表，新增 14 個測試；Podman 與 Docker Desktop 皆通過 |
 
 ## 一、需求驗收情境（live，`test_cases.py`）
 
@@ -172,6 +174,20 @@ pytest -m live                # 需求驗收，會呼叫真實 API、產生費�
 | NB-CHAT-02 | 對話中途登出後再查 | 回 `not_authenticated`；system prompt 提示已登出 | `test_chat_loses_access_after_logout` | ✅ |
 | NB-CHAT-03 | 未登入直接問帳單 | 仍需末四碼 + 生日驗證 | `test_chat_without_login_still_requires_verification` | ✅ |
 | NB-CHAT-04 | 王小明對話中，改登入林美華 | 開新對話（`session_reset`），查到的是林美華的帳單 | `test_different_cardholder_login_starts_new_chat` | ✅ |
+
+### 4.5 資料庫帳號分權（`test_db_roles.py`，14）
+
+其他離線測試也都以 `bank_app` 連線，程式若用到 DML 以外的權限會直接失敗。
+
+| 編號 | 測試案例 | 預期結果 | 測試函式 | 結果 |
+|---|---|---|---|---|
+| ROLE-01 | 應用程式連線的角色屬性 | 為 `bank_app`，沒有管理權限、不屬於其他角色、不擁有資料表 | `test_app_role_has_no_admin_attributes` | ✅ |
+| ROLE-02 | 每張業務資料表的權限 | 剛好只有 SELECT / INSERT / UPDATE / DELETE | `test_app_role_has_only_dml_on_every_table` | ✅ |
+| ROLE-03 | 實際新增、修改、刪除 | 都成功 | `test_app_role_can_insert_update_delete` | ✅ |
+| ROLE-04～11 | 建表、建暫存表、建 schema、改表、刪表、TRUNCATE、建帳號、讀 Flyway 紀錄 | 全部被資料庫拒絕 | `test_app_role_cannot_change_structure`（參數化 8 組） | ✅ |
+| ROLE-12 | 用 `bank_app` 執行種子腳本 | 被拒絕，既有資料不受影響 | `test_seed_requires_owner` | ✅ |
+| ROLE-13 | 沒有資料時啟動 API | 拒絕啟動並提示執行 `seed.py`，不自行寫入 | `test_api_refuses_to_start_without_data` | ✅ |
+| ROLE-14 | 未設定 `DATABASE_URL` | 直接報錯，不使用預設帳密 | `test_missing_database_url_is_an_error` | ✅ |
 
 ## 五、手動與整合檢查
 
