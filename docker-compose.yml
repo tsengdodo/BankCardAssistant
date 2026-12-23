@@ -1,4 +1,5 @@
-# 本機開發用 PostgreSQL。啟動：docker compose up -d
+# 本機開發用 PostgreSQL。啟動：docker compose up -d（只啟動資料庫，供 pytest / 本機執行用）
+# 整套容器化（資料庫 + 後端 + 前端）：docker compose --profile app up -d --build
 # 帳密只供本機使用；連線字串寫在 .env 的 DATABASE_URL / TEST_DATABASE_URL。
 services:
   postgres:
@@ -18,6 +19,33 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # 後端 API（FastAPI）。只在內部網路，不對外開埠，由 frontend 的 nginx 轉發 /api。
+  # 啟動：docker compose --profile app up -d --build
+  backend:
+    profiles: ["app"]
+    build: ./backend
+    container_name: bankcard-backend
+    environment:
+      # 容器內要用服務名稱 postgres，不能用 localhost（.env 裡的 DATABASE_URL 是給本機直接執行用的）
+      DATABASE_URL: postgresql://${POSTGRES_USER:-bank}:${POSTGRES_PASSWORD:-bank_local_dev}@postgres:5432/bank
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?請在 .env 設定 ANTHROPIC_API_KEY}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # 前端（nginx）：提供靜態檔並把 /api 轉給 backend，是唯一對外入口。
+  frontend:
+    profiles: ["app"]
+    build: ./frontend
+    container_name: bankcard-frontend
+    ports:
+      - "127.0.0.1:8080:80"   # 只開放本機連線，瀏覽器開 http://127.0.0.1:8080
+    depends_on:
+      backend:
+        condition: service_healthy
 
 volumes:
   pgdata:

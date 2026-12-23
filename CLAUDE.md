@@ -22,6 +22,7 @@ python main.py                           # CLI 對話，需要 .env 內的 ANTHR
 cd backend && ../.venv/bin/python -m uvicorn api:app --port 8000   # 後端 API（無 --reload，改程式要重啟）
 cd frontend && npm install && npm run dev                          # 前端 http://127.0.0.1:5173，/api 代理到 8000 埠
 npm run build                            # (frontend/) tsc -b && vite build
+docker compose --profile app up -d --build  # (專案根目錄) 整套容器化：postgres + backend + frontend(nginx)，入口 http://127.0.0.1:8080
 npm run lint                             # (frontend/) oxlint
 
 pytest                                   # 離線測試（預設排除 live），不需要 API key，但需要 PostgreSQL
@@ -33,6 +34,8 @@ pytest -m live                           # 真實 API 的 7 個情境（9 個測
 - 後端沒有設定 linter / formatter；前端有 oxlint。
 - 資料庫連線：`DATABASE_URL`（開發）與 `TEST_DATABASE_URL`（測試，預設 `bank_test`）。未設定時使用 `docker-compose.yml` 的本機預設帳密。`bank_test` 由 `backend/db/init/` 在 Docker volume 第一次建立時建立；若 volume 早於此設定存在，要 `docker compose down -v` 重建。
 - `.env`、`.venv/`、`node_modules/`、`dist/` 都被 `.gitignore` 排除；`.env.example` 有納入版控。
+
+- 容器化：`backend/Dockerfile`、`frontend/Dockerfile`（multi-stage，nginx 提供靜態檔並轉發 `/api` 到 `backend:8000`，設定在 `frontend/nginx.conf`）。`backend` / `frontend` 服務掛在 compose 的 `app` profile，所以單純 `docker compose up -d` 仍只啟動 PostgreSQL。容器內的 `DATABASE_URL` 由 compose 注入（主機名稱 `postgres`）。後端 session 在記憶體，只能跑 1 個副本。
 
 ## Commit 前的固定動作
 - 使用者要求 commit 時，先列出檔案與 commit 訊息草稿，等使用者確認或修改後才執行。

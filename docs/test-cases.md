@@ -27,6 +27,7 @@ pytest -m live                # 需求驗收，會呼叫真實 API、產生費�
 | 2026-12-08 | `feature/add-postgresql-database`（b49bf8d） | ✅ 53 passed | ⏸ 未執行 | ✅ API 啟動、以王小明查帳單 / 額度 / 交易結果與 SQLite 版一致 | 資料庫改用 PostgreSQL |
 | 2026-12-08 | `feature/add-netbank-login`（33c9a55） | ✅ 77 passed | ⏸ 未執行 | ✅ 經 Vite 代理實測登入 / 查詢狀態 / 登出；⏸ 瀏覽器操作未測 | 新增網銀登入，新增 24 個測試 |
 | 2026-12-08 | `fix/add-function-comments` | ✅ 77 passed | ⏸ 未執行 | ✅ 前端 build 成功 | 只補函式註解；測試 docstring 標上本文件的案例編號 |
+| 2026-12-09 | `feature/add-dockerfile` | ✅ 77 passed | ⏸ 未執行 | ✅ 三個容器啟動、經 nginx（8080）呼叫 `/api/health`、登入取得 cookie 與查狀態；⏸ 瀏覽器對話未測 | 新增前後端 Dockerfile 與 compose 容器化，未新增測試 |
 
 ## 一、需求驗收情境（live，`test_cases.py`）
 
