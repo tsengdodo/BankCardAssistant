@@ -1,7 +1,7 @@
--- PostgreSQL schema。由 db/seed.py 執行（會先清空 public schema）。
+-- 初始資料表結構，由 Flyway 以 bank_owner 執行。已套用的版本檔不可再修改，結構變更請新增 V2__xxx.sql。
 
 -- ===== 使用者與帳戶 =====
-CREATE TABLE IF NOT EXISTS customers (
+CREATE TABLE customers (
     customer_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name        TEXT NOT NULL,
     birthday    DATE NOT NULL,
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS customers (
 );
 
 -- 只存末四碼，不存完整卡號；末四碼不保證唯一，故不設唯一限制
-CREATE TABLE IF NOT EXISTS cards (
+CREATE TABLE cards (
     card_id       INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     customer_id   INTEGER NOT NULL REFERENCES customers(customer_id),
     card_last4    TEXT NOT NULL CHECK (length(card_last4) = 4),
@@ -21,9 +21,9 @@ CREATE TABLE IF NOT EXISTS cards (
     due_day       INTEGER NOT NULL,
     annual_fee    INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS idx_cards_last4 ON cards(card_last4);
+CREATE INDEX idx_cards_last4 ON cards(card_last4);
 
-CREATE TABLE IF NOT EXISTS statements (
+CREATE TABLE statements (
     statement_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     card_id      INTEGER NOT NULL REFERENCES cards(card_id),
     period_start DATE NOT NULL,
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS statements (
     paid_status  TEXT NOT NULL DEFAULT 'unpaid'
 );
 
-CREATE TABLE IF NOT EXISTS transactions (
+CREATE TABLE transactions (
     txn_id   INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     card_id  INTEGER NOT NULL REFERENCES cards(card_id),
     merchant TEXT NOT NULL,
@@ -44,11 +44,11 @@ CREATE TABLE IF NOT EXISTS transactions (
     txn_time TIMESTAMP NOT NULL,
     status   TEXT NOT NULL DEFAULT 'posted'
 );
-CREATE INDEX IF NOT EXISTS idx_txn_card_time ON transactions(card_id, txn_time DESC);
+CREATE INDEX idx_txn_card_time ON transactions(card_id, txn_time DESC);
 
 -- ===== 網路銀行登入 =====
 -- 密碼與 session token 只存雜湊；失敗 5 次鎖定（locked_at 非 NULL）
-CREATE TABLE IF NOT EXISTS netbank_accounts (
+CREATE TABLE netbank_accounts (
     account_id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     customer_id     INTEGER NOT NULL UNIQUE REFERENCES customers(customer_id),
     national_id     TEXT NOT NULL UNIQUE CHECK (national_id ~ '^[A-Z][12][0-9]{8}$'),
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS netbank_accounts (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS netbank_sessions (
+CREATE TABLE netbank_sessions (
     netbank_session_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     account_id         INTEGER NOT NULL REFERENCES netbank_accounts(account_id),
     token_hash         TEXT NOT NULL UNIQUE,   -- cookie token 的 SHA-256
@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS netbank_sessions (
 );
 
 -- 不存密碼；找不到帳號時 account_id 為 NULL
-CREATE TABLE IF NOT EXISTS login_attempts (
+CREATE TABLE login_attempts (
     attempt_id     INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     account_id     INTEGER REFERENCES netbank_accounts(account_id),
     input_username TEXT,
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 
 -- ===== 對話紀錄 =====
-CREATE TABLE IF NOT EXISTS chat_sessions (
+CREATE TABLE chat_sessions (
     session_id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     customer_id     INTEGER REFERENCES customers(customer_id),  -- 驗證成功前為 NULL
     auth_status     TEXT NOT NULL DEFAULT 'unauthenticated',    -- unauthenticated / need_more_info / authenticated / locked
@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     ended_at        TIMESTAMPTZ
 );
 
-CREATE TABLE IF NOT EXISTS chat_messages (
+CREATE TABLE chat_messages (
     message_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     session_id INTEGER NOT NULL REFERENCES chat_sessions(session_id),
     role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS tool_calls (
+CREATE TABLE tool_calls (
     tool_call_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     message_id   INTEGER NOT NULL REFERENCES chat_messages(message_id),
     tool_name    TEXT NOT NULL,
@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 );
 
 -- ===== 業務流程 =====
-CREATE TABLE IF NOT EXISTS limit_increase_requests (
+CREATE TABLE limit_increase_requests (
     request_id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     card_id         INTEGER NOT NULL REFERENCES cards(card_id),
     session_id      INTEGER NOT NULL REFERENCES chat_sessions(session_id),
@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS limit_increase_requests (
 
 -- ===== 安全稽核 =====
 -- 只存輸入的末四碼與結果，不存使用者輸入的生日
-CREATE TABLE IF NOT EXISTS auth_attempts (
+CREATE TABLE auth_attempts (
     attempt_id  INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     session_id  INTEGER NOT NULL REFERENCES chat_sessions(session_id),
     input_last4 TEXT,
@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS security_events (
+CREATE TABLE security_events (
     event_id   INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     session_id INTEGER NOT NULL REFERENCES chat_sessions(session_id),
     message_id INTEGER REFERENCES chat_messages(message_id),
@@ -143,12 +143,12 @@ CREATE TABLE IF NOT EXISTS security_events (
 );
 
 -- ===== 知識庫 =====
-CREATE TABLE IF NOT EXISTS faq_categories (
+CREATE TABLE faq_categories (
     category_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name        TEXT NOT NULL UNIQUE
 );
 
-CREATE TABLE IF NOT EXISTS faq_entries (
+CREATE TABLE faq_entries (
     faq_id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     category_id INTEGER NOT NULL REFERENCES faq_categories(category_id),
     question    TEXT NOT NULL,

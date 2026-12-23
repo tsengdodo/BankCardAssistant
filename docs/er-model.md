@@ -1,6 +1,6 @@
 # ER Model
 
-PostgreSQL 資料庫共 14 張表：使用者與帳戶、網銀登入、對話紀錄、調額流程、安全稽核、FAQ。定義在 `backend/db/schema.sql`。
+PostgreSQL 資料庫共 15 張表：使用者與帳戶、網銀登入、對話紀錄、調額流程、安全稽核、FAQ。定義在 `backend/db/migrations/V1__init_schema.sql`。
 
 型別對應：`int` 為 `INTEGER`（主鍵為 `GENERATED ALWAYS AS IDENTITY`）、`string` 為 `TEXT`、`date` 為 `DATE`；`txn_time` 為 `TIMESTAMP`（不含時區，交易當地時間），其餘 `datetime` 欄位為 `TIMESTAMPTZ`。
 
@@ -165,4 +165,17 @@ erDiagram
 - `login_attempts` 只存輸入的使用者代號與結果，不存密碼與身分證字號；找不到帳號時 `account_id` 為 NULL。
 - `TIMESTAMPTZ` 欄位預設 `now()`，以 UTC 儲存；`txn_time` 是交易當地時間，不含時區。
 - 讀取時日期與時間一律轉成文字（例如 `2026-12-18`、`2026-12-02 08:15:00`），工具回傳值可直接轉成 JSON。
-- 資料表由 `backend/db/seed.py` 建立：先清空 `public` schema，再執行 `schema.sql` 並寫入虛構種子資料。
+- 資料表由 Flyway 執行 `backend/db/migrations/` 建立（`bank` 與 `bank_test` 相同）。已套用的版本檔不可再修改，結構變更一律新增 `V2__xxx.sql`、`V3__xxx.sql`。
+- `backend/db/seed.py` 不建表，只清空資料、重設流水號並寫入虛構種子資料。
+- Flyway 的版本紀錄表 `flyway_schema_history` 不屬於業務模型，未列在上圖；`bank_app` 不能讀寫。
+
+## 帳號權限
+
+| 帳號 | 權限 | 使用者 |
+|---|---|---|
+| `bank_admin` | superuser | 只有 `postgres` 與 `db-init` 容器 |
+| `bank_owner` | 擁有資料庫與所有資料表，可執行 DDL、TRUNCATE；不是 superuser，不能建帳號或資料庫 | Flyway、`db/seed.py`、測試的資料重置 |
+| `bank_app` | 業務資料表的 SELECT / INSERT / UPDATE / DELETE；不能建表、改表、刪表、TRUNCATE、建暫存表 | `api.py`、`main.py`、測試中的應用程式連線 |
+
+- 帳號與資料庫由 `backend/db/roles/roles.sql` 建立；資料表權限由 `backend/db/migrations/afterMigrate.sql` 在每次 migrate 後授予，新增資料表會自動涵蓋。
+- 密碼一律來自 `.env`，不進版控，程式與 compose 都沒有預設密碼。

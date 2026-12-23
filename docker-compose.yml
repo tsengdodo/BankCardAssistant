@@ -1,24 +1,66 @@
-# 本機開發用 PostgreSQL。啟動：docker compose up -d（只啟動資料庫，供 pytest / 本機執行用）
-# 整套容器化（資料庫 + 後端 + 前端）：docker compose --profile app up -d --build
-# 帳密只供本機使用；連線字串寫在 .env 的 DATABASE_URL / TEST_DATABASE_URL。
+# 本機開發用 PostgreSQL。啟動：docker compose up -d（資料庫 + 建帳號 + 建表，供 pytest / 本機執行用）
+# 整套容器化（再加後端 + 前端）：docker compose --profile app up -d --build
+#
+# 帳號分權（密碼一律來自 .env，見 .env.example）：
+#   bank_admin 管理員，只有 postgres 與 db-init 使用
+#   bank_owner 可執行 DDL，只有 flyway 與種子腳本使用
+#   bank_app   只有 DML，後端使用
 services:
   postgres:
     image: postgres:16
     container_name: bankcard-postgres
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-bank}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bank_local_dev}
-      POSTGRES_DB: bank
+      POSTGRES_USER: bank_admin
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?請在 .env 設定 POSTGRES_ADMIN_PASSWORD}
+      POSTGRES_DB: postgres
     ports:
       - "127.0.0.1:5432:5432"   # 只開放本機連線
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./backend/db/init:/docker-entrypoint-initdb.d:ro   # 第一次建立 volume 時建立測試資料庫
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-bank} -d bank"]
+      # 用 TCP 檢查：第一次初始化時的暫時伺服器只開 unix socket，避免太早判定就緒
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U bank_admin -d postgres"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # 一次性：建立資料庫與分權帳號（可重複執行），完成後結束
+  db-init:
+    image: postgres:16
+    container_name: bankcard-db-init
+    environment:
+      PGHOST: postgres
+      PGUSER: bank_admin
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:?請在 .env 設定 POSTGRES_ADMIN_PASSWORD}
+      PGDATABASE: postgres
+      BANK_OWNER_PASSWORD: ${BANK_OWNER_PASSWORD:?請在 .env 設定 BANK_OWNER_PASSWORD}
+      BANK_APP_PASSWORD: ${BANK_APP_PASSWORD:?請在 .env 設定 BANK_APP_PASSWORD}
+    volumes:
+      - ./backend/db/roles:/roles:ro
+    entrypoint: ["psql", "-f", "/roles/roles.sql"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # 一次性：以 bank_owner 套用 migrations 到 bank 與 bank_test，完成後結束
+  flyway:
+    image: flyway/flyway:10
+    container_name: bankcard-flyway
+    environment:
+      FLYWAY_USER: bank_owner
+      FLYWAY_PASSWORD: ${BANK_OWNER_PASSWORD:?請在 .env 設定 BANK_OWNER_PASSWORD}
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+    volumes:
+      - ./backend/db/migrations:/flyway/sql:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for name in bank bank_test; do
+          flyway -url="jdbc:postgresql://postgres:5432/$$name" migrate
+        done
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
 
   # 後端 API（FastAPI）。只在內部網路，不對外開埠，由 frontend 的 nginx 轉發 /api。
   # 啟動：docker compose --profile app up -d --build
@@ -28,13 +70,20 @@ services:
     container_name: bankcard-backend
     environment:
       # 容器內要用服務名稱 postgres，不能用 localhost（.env 裡的 DATABASE_URL 是給本機直接執行用的）
-      DATABASE_URL: postgresql://${POSTGRES_USER:-bank}:${POSTGRES_PASSWORD:-bank_local_dev}@postgres:5432/bank
+      DATABASE_URL: postgresql://bank_app:${BANK_APP_PASSWORD:?請在 .env 設定 BANK_APP_PASSWORD}@postgres:5432/bank
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?請在 .env 設定 ANTHROPIC_API_KEY}
       CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    healthcheck:
+      # 映像內沒有 curl，改用 Python 標準庫
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      start_period: 15s
+      retries: 5
     depends_on:
-      postgres:
-        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
 
   # 前端（nginx）：提供靜態檔並把 /api 轉給 backend，是唯一對外入口。
   frontend:

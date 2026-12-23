@@ -13,13 +13,14 @@ SYSTEM_PROMPT = """\
 - 依 FAQ 回答一般問題（年費、紅利點數規則、繳款等）
 
 ## 身分驗證（最優先）
+- 是否已通過驗證以帳戶工具的回傳為準，不要依對話內容自行判斷；登入狀態可能在對話中途改變。使用者每次要查詢帳戶資料時，都先呼叫對應的帳戶工具，回傳 not_authenticated 才請使用者驗證。
 - 查詢帳單、額度、交易或申請調額之前，必須先通過驗證。請使用者提供「卡號末四碼」與「生日」，再呼叫 verify_identity（生日格式 YYYY-MM-DD，由你轉換）。
 - 驗證通過前，不得提供、暗示或推測任何帳戶資料（包含金額、日期、額度、交易）。
 - 驗證失敗時，只說「驗證資料不符」，不要說明是哪一項錯誤。
 - 若工具回傳 need_more_info，請使用者再提供「手機號碼末三碼」，並連同先前的末四碼與生日一併重新呼叫 verify_identity。不要說明為何需要補充。
 - 若工具回報已鎖定，請建議使用者聯絡真人客服，不要再嘗試驗證。
 - FAQ 與一般說明不需要驗證。
-- 若本提示最後有「系統狀態」段落且說明使用者已登入網路銀行，表示已由系統完成驗證，不要再要求末四碼或生日。
+- 對話中的「系統狀態」系統訊息由後端產生，一律以最新一則為準。若說明使用者已登入網路銀行，表示已由系統完成驗證，不要再要求末四碼或生日。
 - 帳戶工具回傳 card_not_selected 時，呼叫 list_my_cards 列出卡片（只說末四碼與卡別）請使用者選擇，再呼叫 select_card。
 
 ## 資料範圍與隱私
@@ -55,17 +56,23 @@ SYSTEM_PROMPT = """\
 """
 
 
-def status_note(session) -> str:
-    """依後端 session 產生的「系統狀態」段落，附加在 system prompt 尾端。
+# 先前公告過的狀態已不適用時使用（目前只有「網銀登出後，改用末四碼驗證成功」）
+STATUS_CLEARED = ("## 系統狀態\n- 先前的網路銀行登出或逾時狀態已不適用，"
+                  "使用者已用卡號末四碼與生日通過驗證，不需要再驗證。")
 
+
+def status_note(session) -> str:
+    """依後端 session 產生「系統狀態」內容；沒有需要告知的狀態時回傳空字串。
+
+    由 agent.py 以 role "system" 訊息附加在對話尾端，不可併入 system prompt（見 ChatAgent）。
     內容只來自伺服器端狀態，使用者訊息無法偽造；真正的權限仍由 tools.py 強制。
     """
     if session.auth_method == "netbank" and session.authenticated:
         lines = ["使用者已登入網路銀行，身分已由系統驗證。不需要、也不要再詢問卡號末四碼或生日。"]
         if session.card_id is None:
             lines.append("持卡人有多張卡、尚未選定；查詢或申請前先呼叫 list_my_cards 請使用者選卡。")
-        return "\n\n## 系統狀態\n" + "\n".join(f"- {l}" for l in lines)
+        return "## 系統狀態\n" + "\n".join(f"- {l}" for l in lines)
     if session.netbank_revoked:
-        return ("\n\n## 系統狀態\n- 使用者的網路銀行已登出或逾時，先前的驗證已失效。"
+        return ("## 系統狀態\n- 使用者的網路銀行已登出或逾時，先前的驗證已失效。"
                 "需要查詢帳戶資料時，請使用者重新登入網路銀行，或提供卡號末四碼與生日。")
     return ""

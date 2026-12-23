@@ -12,10 +12,9 @@ COPY requirements.txt .
 RUN grep -v '^pytest' requirements.txt > requirements.prod.txt \
     && pip install --no-cache-dir -r requirements.prod.txt
 
-# 只複製執行需要的程式（測試與 CLI 入口不放進映像）
+# 只複製執行需要的程式（測試、CLI 入口、建表與種子腳本不放進映像）
 COPY api.py .
 COPY src/ src/
-COPY db/ db/
 
 # 不以 root 執行
 RUN useradd --create-home --uid 1000 app
@@ -23,8 +22,5 @@ USER app
 
 EXPOSE 8000
 
-# 健康檢查：呼叫 /api/health（映像內沒有 curl，改用 Python 標準庫）
-HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=5 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"
-
+# 健康檢查設定在 docker-compose.yml（Podman 建的 OCI 映像不支援 HEALTHCHECK 指令）
 CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -10,7 +10,7 @@ EXIT_WORDS = {"exit", "quit", "離開", "結束"}
 
 
 def main() -> int:
-    """CLI 進入點：檢查 API key 與資料庫，必要時建立種子資料，然後進入對話迴圈；回傳結束代碼。"""
+    """CLI 進入點：檢查 API key 與資料庫，然後進入對話迴圈；回傳結束代碼。"""
     load_dotenv()
     if not os.getenv("ANTHROPIC_API_KEY"):
         print("找不到 ANTHROPIC_API_KEY。請複製 .env.example 為 .env 並填入金鑰。")
@@ -18,14 +18,15 @@ def main() -> int:
 
     import psycopg
 
-    from db import seed
-
     try:
-        if not seed.is_initialized():
-            seed.build()
-            print("（已建立示範資料庫）")
+        problem = db.startup_problem()
+    except RuntimeError as exc:
+        problem = str(exc)
     except psycopg.OperationalError:
         print("無法連線到資料庫。請先在專案根目錄執行 docker compose up -d，並確認 .env 的 DATABASE_URL。")
+        return 1
+    if problem:
+        print(problem)
         return 1
 
     import anthropic

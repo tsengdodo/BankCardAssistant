@@ -153,11 +153,10 @@ def _get_or_create(session_id: Optional[str], login_customer_id: Optional[int] =
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """API 啟動時若資料表不存在就建立種子資料；關閉時結束所有進行中的對話。"""
-    from db import seed
-
-    if not seed.is_initialized():
-        seed.build()
+    """API 啟動時檢查資料庫，缺資料表或資料就中止並提示處理方式；關閉時結束所有進行中的對話。"""
+    problem = db.startup_problem()
+    if problem:
+        raise RuntimeError(problem)
     yield
     with _sessions_lock:
         for entry in _sessions.values():

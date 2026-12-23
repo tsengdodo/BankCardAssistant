@@ -22,7 +22,7 @@ flowchart TD
     SY2 --> A
     RST --> A
     M --> A["agent.py 組裝 messages"]
-    A --> C["Claude API<br/>system prompt + 系統狀態 + tools"]
+    A --> C["Claude API<br/>固定的 system prompt + tools<br/>messages（含系統狀態訊息）"]
     C --> D{"stop_reason"}
     D -- "tool_use" --> T["tools.py 執行工具"]
     T --> G{"程式碼守門<br/>已驗證? 已選卡且為本人的卡?<br/>範圍限制? 50% 上限?"}
@@ -47,7 +47,7 @@ flowchart TD
 - **輸出前遮罩**：回覆與寫入對話紀錄前，都先經 `guardrails.py` 遮罩卡號。
 - **兩個入口**：CLI（`main.py`）與網頁（前端對話框 → `api.py`）共用同一個 `ChatAgent`，安全限制不因入口而異。網銀登入只有網頁版有；CLI 仍以末四碼 + 生日驗證。
 - **網頁 session**：`session_id` 由伺服器發放，驗證狀態只存在後端記憶體；同一段對話一次只處理一則訊息。前端重新整理即為新對話。
-- **資料庫**：PostgreSQL（本機以 `docker compose up -d` 啟動），連線字串來自 `DATABASE_URL`。CLI 與 API 啟動時若資料表不存在，會自動執行 `seed.py` 建立種子資料；連不上資料庫時 CLI 會提示啟動 Docker。每段對話使用一條 autocommit 連線，對話結束時關閉。
+- **資料庫**：PostgreSQL（本機以 `docker compose up -d` 啟動），以只有 DML 權限的 `bank_app` 連線（`DATABASE_URL`，未設定直接報錯）。CLI 與 API **不建表也不寫種子資料**，啟動時只檢查：缺資料表或沒有資料就停止並提示處理方式。每段對話使用一條 autocommit 連線，對話結束時關閉。帳號分權見下方「啟動與資料庫帳號分權」。
 - **閒置清除**：前端 2 分鐘提醒、再 2 分鐘結束並呼叫 `DELETE /api/chat/{session_id}`；後端另有 5 分鐘閒置上限與 200 段對話上限當保險。對話結束不會登出網銀。
 - **網銀登入 API**：前端 `auth-api.ts` 呼叫 `api.py` 的三個端點（對話仍只經 `chat-api.ts`）：
   - `POST /api/auth/login`：欄位為身分證字號、使用者代號、密碼。成功時發 `nb_session` cookie（HttpOnly、SameSite=Strict），回傳遮罩姓名（如「王*明」），失敗次數歸零。失敗一律回「身分證字號、使用者代號或密碼錯誤」，不透露哪一欄錯。身分證字號 + 使用者代號都對上同一帳號、但密碼錯誤時才計入失敗次數，連續 5 次鎖定，之後即使密碼正確也回「帳號已鎖定」；查無帳號時仍做一次同成本的密碼雜湊，避免從回應時間判斷帳號是否存在。每次嘗試寫入 `login_attempts`（不存密碼）。
@@ -58,5 +58,25 @@ flowchart TD
   - 已登入：這段對話直接視為驗證通過（`auth_method = netbank`），`verify_identity` 回 `already_verified`，不再詢問末四碼與生日。即使這段對話先前因末四碼驗證失敗 3 次而鎖定，網銀登入也會取代該狀態。
   - 網銀登出或逾時：下一則訊息起帳戶工具立即失效，待確認的調額單一併取消；使用者需重新登入或改用末四碼 + 生日驗證。
   - 換成另一位持卡人登入，或已用末四碼驗證成某人後登入的是另一人：後端開一段新對話並回 `session_reset`，不沿用上一位的授權。
-- **系統狀態**：後端依 session 在 system prompt 尾端附加「系統狀態」一段，由伺服器產生，使用者無法偽造；它只讓模型知道目前狀態，真正的權限仍由工具層程式碼強制。
+- **系統狀態**：登入狀態有變更時（登入、登出或逾時、選卡、登出後改用末四碼驗證成功），後端在對話尾端附加一則 `role: "system"` 的「系統狀態」訊息，沒有變更就不重複附加。訊息由伺服器產生，使用者無法偽造；它只讓模型知道目前狀態，真正的權限仍由工具層程式碼強制。
+- **是否已驗證以工具回傳為準**：模型不依對話內容自行判斷；使用者要查帳戶資料時一律先呼叫帳戶工具，回 `not_authenticated` 才要求驗證。因此驗證失敗後再登入網銀，下一則訊息就能直接查詢。
+- **對話歷史只增不改**：模型的 `thinking` 區塊帶有簽章，綁定產生當時的 system prompt、tools 與先前訊息；任何一項改變，之後每次呼叫都可能被 API 以 400 拒絕，整段對話無法繼續。因此 system prompt 與 tools 在對話中固定不變。狀態訊息在 API 呼叫成功後才寫入歷史，避免失敗時留下位置不合法的訊息。
 - **多張卡選卡**：網銀登入者只有一張有效卡時自動選定；多張卡時，查帳單 / 額度 / 交易 / 調額的工具回 `card_not_selected`，模型需先呼叫 `list_my_cards`（列出登入者本人的卡：末四碼、卡別）讓使用者選，再呼叫 `select_card(last4)`。`select_card` 只能選登入者本人的卡（程式碼強制）；換卡會取消待確認的調額單。用末四碼 + 生日驗證的對話只能使用當初驗證的那張卡。
+
+## 啟動與資料庫帳號分權
+
+```mermaid
+flowchart LR
+    PG["postgres<br/>資料庫就緒"] --> INIT["db-init（一次性）<br/>帳號：bank_admin<br/>建立資料庫與帳號"]
+    INIT --> FW["flyway（一次性）<br/>帳號：bank_owner<br/>套用 migrations、授權給 bank_app"]
+    FW --> SEED["python db/seed.py（手動）<br/>帳號：bank_owner<br/>清空並寫入種子資料"]
+    SEED --> BE["backend / main.py<br/>帳號：bank_app<br/>只有 DML"]
+    BR["瀏覽器"] -- "127.0.0.1:8080" --> NG["frontend（nginx）<br/>靜態檔"]
+    NG -- "/api" --> BE
+```
+
+- `docker compose up -d` 執行 `postgres` → `db-init` → `flyway`；加上 `--profile app` 才會再啟動 `backend` 與 `frontend`。
+- `db-init` 與 `flyway` 都可重複執行。輪替 `bank_owner` / `bank_app` 密碼時，改 `.env` 後重跑 `docker compose up -d` 即可。
+- 後端容器只拿得到 `bank_app` 的密碼，映像內也沒有建表與種子腳本；即使後端被入侵，也不能改結構、刪表或清空稽核表（TRUNCATE）。
+- `bank_app` 仍可逐筆 UPDATE / DELETE，包含稽核表；目前依共通規範授予完整 DML，沒有逐表限縮。
+- 容器化時只有 nginx 對外，瀏覽器看到的是單一來源，`SameSite=Strict` 的登入 cookie 才能使用。
